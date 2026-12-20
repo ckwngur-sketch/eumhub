@@ -391,3 +391,15 @@ body.staff .offbar{padding:10px 28px}
 .sheet h4{margin:16px 0 2px;font-size:15px;font-weight:700}
 .sheet h4:first-of-type{margin-top:4px}
 .dkv dd .inline{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:4px}
+.glog{list-style:none;margin:0 0 8px;padding:0;border:1px solid var(--line);border-radius:8px;max-height:340px;overflow:auto}
+.glog li{padding:10px 12px;border-bottom:1px solid var(--line)}
+.glog li:last-child{border-bottom:0}
+.glog li.q{background:#fff8eb}
+.glog .gh{display:flex;align-items:center;gap:6px;font-size:14px}
+.glog .gh b{font-weight:600} .glog .gh b small{font-size:14px;font-weight:400;color:var(--g60)}
+.glog .gh>small{margin-left:auto;font-size:14px;color:var(--g60);white-space:nowrap}
+.glog p{margin:3px 0 0;font-size:15px;white-space:pre-line}
+.dkv dd small.muted{font-size:14px}
+.glog li .b{margin-top:8px}
+.quote{margin:0 0 14px;padding:10px 12px;border-left:3px solid var(--g20);background:var(--g5);border-radius:0 6px 6px 0;font-size:15px}
+.quote small{display:block;font-size:14px;color:var(--g60);margin-bottom:2px}

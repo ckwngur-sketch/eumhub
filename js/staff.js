@@ -2,6 +2,7 @@
 // 오늘(지금 할 일) · 확인 요청(무응답·긴급·도움 요청·이웃 신고) · 사례(48·7·+3, A/B) · 주민 · 소모임 · 지표 · 설정
 import * as S from './store.js';
 import { icon, mark, ic, dots } from './art.js';
+import * as G from './gchat.js';
 
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -181,9 +182,17 @@ function todayView() {
       <td class="c2">${x.due ? duePill({ due: x.due }) : '<span class="s amber">미정</span>'}<small>${x.due ? `${day(x.due)} 기한` : ''}</small></td>
       <td class="hm">${esc(stTag(x.r.consents.contactStaffId))}</td>
       <td class="r cf"><button class="b o sm" data-a="${x.act}" data-r="${x.r.id}">${x.label}</button></td></tr>`;
+  const gq = s.groups.flatMap(g => G.openQuestions(g, t).map(c => ({ g, c })));
+  const qRow = ({ g, c }) => `<tr data-a="go" data-k="groups" data-id="${g.id}">
+      <td class="hm"><span class="s plain">모임방</span></td>
+      <td class="c1"><button class="lnk" data-a="go" data-k="groups" data-id="${g.id}"><span class="mo">모임방 · </span>${esc(c.rid ? resName(c.rid) : c.who)}</button><small>${esc(g.title)}</small></td>
+      <td class="cf">${dots('질문 · ' + esc(c.text))}</td>
+      <td class="c2"><span class="s amber">답 대기</span><small>${S.fmtAgo(c.at)}</small></td>
+      <td class="hm">-</td>
+      <td class="r cf"><button class="b o sm" data-a="gMsg" data-g="${g.id}" data-q="${c.id}">답하기</button></td></tr>`;
   const rest = openC.length - todoC.length;
   const week = s.groups.filter(g => g.open !== false).map(g => ({ g, at: S.nextSession(g, t) })).filter(x => x.at - t < 7 * DAY).sort((a, b) => a.at - b.at).slice(0, 5);
-  const total = openA.length + todoC.length + careT.length;
+  const total = openA.length + todoC.length + careT.length + gq.length;
   const recent = [];
   s.alerts.forEach(a => (a.log || []).forEach(l => recent.push(Object.assign({}, l, { ref: `${(TYPE[a.type] || ['요청'])[0]} · ${S.alertWho(a).name}` }))));
   (s.audit || []).forEach(l => recent.push(l));
@@ -194,13 +203,13 @@ function todayView() {
     <div class="cols2">
     <section class="sec">
       <div class="sech"><h2>처리 대기<span class="n">${total}건</span></h2></div>
-      <div class="panel tscroll">${total ? `<table class="dt"><thead><tr>${tp('구분', 'hm')}${tp('대상')}${tp('내용')}${tp('상태 · 기한')}${tp('담당', 'hm')}${tp('<span class="sr">조치</span>')}</tr></thead><tbody>${openA.map(aRow).join('')}${todoC.map(cRow).join('')}${careT.map(pRow).join('')}</tbody></table>` : '<div class="empty">처리 대기 없음</div>'}</div>
+      <div class="panel tscroll">${total ? `<table class="dt"><thead><tr>${tp('구분', 'hm')}${tp('대상')}${tp('내용')}${tp('상태 · 기한')}${tp('담당', 'hm')}${tp('<span class="sr">조치</span>')}</tr></thead><tbody>${openA.map(aRow).join('')}${todoC.map(cRow).join('')}${careT.map(pRow).join('')}${gq.map(qRow).join('')}</tbody></table>` : '<div class="empty">처리 대기 없음</div>'}</div>
       ${rest > 0 ? `<p class="hint"><button class="b t" style="height:auto;padding:0" data-a="tab" data-v="cases">기한 여유 사례 ${rest}건</button></p>` : ''}
     </section>
     <div class="side">
     <section class="sec">
       <div class="sech"><h2>이번 주 모임</h2><span class="sp"></span><button class="b t" data-a="tab" data-v="groups">출석 체크</button></div>
-      <div class="panel">${!week.length ? '<div class="empty">이번 주 모임 없음</div>' : `<ul class="mini">${week.map(({ g, at }) => { const n = s.residents.filter(r => r.signups.some(x => x.groupId === g.id && x.status === 'joined')).length; return `<li><div><b>${esc(g.title)}</b><small>${S.fmtShort(at)} · ${esc(g.place)}</small></div><span class="num">${g.members}/${g.max}명${n ? `<small>앱 신청 ${n}</small>` : ''}</span></li>`; }).join('')}</ul>`}</div>
+      <div class="panel">${!week.length ? '<div class="empty">이번 주 모임 없음</div>' : `<ul class="mini">${week.map(({ g, at }) => { const n = s.residents.filter(r => r.signups.some(x => x.groupId === g.id && x.status === 'joined')).length; return `<li><div><b>${esc(g.title)}</b><small>${S.fmtShort(at)} · ${esc(g.place)}</small></div><span class="num">${g.members}/${g.max}명${n ? `<small>앱 신청 ${n}${rsvpCount(g).y ? ` · 참석 ${rsvpCount(g).y}` : ''}</small>` : ''}</span></li>`; }).join('')}</ul>`}</div>
     </section>
     <section class="sec">
       <div class="sech"><h2>최근 기록</h2></div>
@@ -650,6 +659,17 @@ function agencySheet(a) {
 
 // ---------- 소모임 ----------
 function groupLastPast(g) { const t = S.now(); const last = S.nextSession(g, t - 7 * DAY); return last <= t ? last : last - 7 * DAY; }
+function rsvpCount(g) {
+  const o = { y: [], n: [], u: [] };
+  groupApp(g).forEach(r => { const rs = G.rsvpOf(r.signups.find(x => x.groupId === g.id && x.status === 'joined'), g); (rs ? (rs.yes ? o.y : o.n) : o.u).push(`${esc(r.name)}${rs && rs.why ? `(${esc(rs.why)})` : ''}`); });
+  return { y: o.y.length, n: o.n.length, u: o.u.length, o };
+}
+function gchatLog(g) {
+  const t = S.now(); const vis = G.shown(g, t); const open = new Set(G.openQuestions(g, t).map(c => c.id));
+  if (!vis.length) return '<p class="none">아직 글 없음</p>';
+  return `<ul class="glog">${vis.slice(-8).reverse().map(c => { const r = c.rid && S.resident(c.rid);
+    return `<li class="${open.has(c.id) ? 'q' : ''}"><div class="gh"><b>${r ? `${esc(r.name)} <small>(${esc(c.who)})</small>` : esc(c.who)}</b>${c.auto ? '<span class="s plain">자동</span>' : ''}${c.bot && !c.auto ? '<span class="s plain">예시 이웃</span>' : ''}<small>${S.fmtAgo(c.at)}</small></div><p>${esc(c.text)}</p>${open.has(c.id) ? `<button class="b o sm" data-a="gMsg" data-g="${g.id}" data-q="${c.id}">답하기</button>` : ''}</li>`; }).join('')}</ul>`;
+}
 const groupApp = (g) => S.get().residents.filter(r => r.signups.some(x => x.groupId === g.id && x.status === 'joined'));
 const groupStat = (g) => g.open === false ? '<span class="s plain">모집 멈춤</span>' : g.members >= g.max ? '<span class="s amber">정원 마감</span>' : '<span class="s green">모집 중</span>';
 function groupRows() {
@@ -669,8 +689,10 @@ function groupDetail(id) {
   const s = S.get(); const g = s.groups.find(x => x.id === id); if (!g) return '';
   const members = groupApp(g); const lastPast = groupLastPast(g);
   return dhead(`${esc(g.interest)} · ${esc(g.host || '')}`, esc(g.title), groupStat(g)) + `<div class="db">
-    ${kv([['일시', `매주 ${S.groupWhenLabel(g)}`], ['다음 모임', S.fmtShort(S.nextSession(g))], ['장소', `${esc(g.place)} · ${g.dist}km`], ['인원', `${g.members}/${g.max}명 · 앱 신청 ${members.length}명`], ['비용', esc(g.cost)], ['초보자', g.beginner ? '가능' : '불가'], g.desc ? ['안내', esc(g.desc)] : null])}
-    <div class="dact"><button class="b q" data-a="gMsg" data-g="${g.id}">채팅방 안내 글</button><button class="b q" data-a="gEdit" data-g="${g.id}">정보 수정</button><button class="b t" data-a="gToggle" data-g="${g.id}">${g.open === false ? '모집 재개' : '모집 멈춤'}</button></div>
+    ${kv([['일시', `매주 ${S.groupWhenLabel(g)}`], ['다음 모임', S.fmtShort(S.nextSession(g))], ['장소', `${esc(g.place)} · ${g.dist}km`], ['인원', `${g.members}/${g.max}명 · 앱 신청 ${members.length}명`], ['비용', esc(g.cost)], ['초보자', g.beginner ? '가능' : '불가'], g.desc ? ['안내', esc(g.desc)] : null, members.length ? ['다음 모임 응답', (() => { const c = rsvpCount(g); return `참석 ${c.y} · 쉼 ${c.n} · 미응답 ${c.u}${c.o.y.length ? `<br><small class="muted">참석 ${c.o.y.join(', ')}</small>` : ''}${c.o.n.length ? `<br><small class="muted">쉼 ${c.o.n.join(', ')}</small>` : ''}`; })()] : null])}
+    <div class="dact"><button class="b q" data-a="gMsg" data-g="${g.id}">채팅방에 글쓰기</button><button class="b q" data-a="gEdit" data-g="${g.id}">정보 수정</button><button class="b t" data-a="gToggle" data-g="${g.id}">${g.open === false ? '모집 재개' : '모집 멈춤'}</button></div>
+    <h3>채팅방${G.openQuestions(g).length ? ` <span class="s amber">답 대기 ${G.openQuestions(g).length}</span>` : ''}</h3>
+    ${gchatLog(g)}
     <h3>${day(lastPast)} 출석</h3>
     <div class="att">${members.length ? members.map(r => { const su = r.signups.find(x => x.groupId === g.id); const on = su.attended.some(a => Math.abs(a - lastPast) < 12 * HOUR); return `<label class="ck"><input type="checkbox" data-a2="attend" data-r="${r.id}" data-g="${g.id}" data-t="${lastPast}" ${on ? 'checked' : ''}> <span>${esc(r.name)}${r.nick ? ` (${esc(r.nick)})` : ''} <small class="muted">누적 ${su.attended.length}회</small></span></label>`; }).join('') : '<p class="none">앱 신청 주민 없음</p>'}</div>
   </div>`;
@@ -1092,8 +1114,9 @@ const ACT = {
     sel.groups = nid; closeLayers(); render(); toast(gid ? '저장 완료' : '모임 등록 완료');
   },
   gToggle: (el) => S.update(s => { const g = s.groups.find(x => x.id === el.dataset.g); g.open = g.open === false; }),
-  gMsg: (el) => sheet(`<h3>채팅방 안내 글</h3><div class="field"><input id="gm" aria-label="안내 글" placeholder="예: 이번 주는 3번 테이블이에요"></div>${btns('올리기', `data-a="gMsgSave" data-g="${el.dataset.g}"`)}`, true),
-  gMsgSave: (el) => { const v = (val('gm') || '').trim(); if (v) S.update(s => s.groups.find(x => x.id === el.dataset.g).chat.push({ id: S.uid('gc'), who: '모임 안내(복지관)', text: v, at: S.now() })); closeLayers(); if (v) toast('채팅방 게시 완료'); },
+  gMsg: (el) => { const g = S.group(el.dataset.g); const q = el.dataset.q && g.chat.find(c => c.id === el.dataset.q); const r = q && q.rid && S.resident(q.rid);
+    sheet(`<h3>${q ? '모임방 질문에 답하기' : '채팅방에 글쓰기'}</h3>${q ? `<blockquote class="quote"><small>${esc(g.title)} · ${r ? esc(r.name) + ' ' : ''}(${esc(q.who)})</small>${esc(q.text)}</blockquote>` : ''}<div class="field"><label for="gm">${esc(G.hostWho(g))} 이름으로 올라가요</label><input id="gm" placeholder="${q ? '예: 당구장 건물 뒤에 주차할 수 있어요' : '예: 이번 주는 3번 테이블이에요'}"></div>${btns('올리기', `data-a="gMsgSave" data-g="${g.id}"`)}`, true); },
+  gMsgSave: (el) => { const v = (val('gm') || '').trim(); if (v) S.update(s => { const g = s.groups.find(x => x.id === el.dataset.g); g.chat.push({ id: S.uid('gc'), who: G.hostWho(g), text: v, at: S.now(), staffId: me().id }); }); closeLayers(); if (v) toast('채팅방에 올렸어요'); },
   deskJoin: () => {
     const s = S.get(); if (!s.residents.length) return toast('주민 등록 필요');
     sheet(`<h3>창구·전화 신청</h3>

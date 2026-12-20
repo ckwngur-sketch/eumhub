@@ -2,6 +2,7 @@
 import * as S from './store.js';
 import { respond, chip as doChip, groupsFor } from './engine.js';
 import { icon, mark, avatar, groupArt, autoTidy, sepd, dots } from './art.js';
+import * as G from './gchat.js';
 autoTidy();
 
 const app = document.getElementById('app');
@@ -195,6 +196,7 @@ function clinicCard(cl, pick) {
   </div>`;
 }
 
+function unreadAll() { const r = S.me(); return r.signups.filter(x => x.status === 'joined').reduce((a, x) => { const g = S.group(x.groupId); return a + (g ? G.unread(g, x, r.id) : 0); }, 0); }
 function mySignup(r, gid) { return r.signups.find(x => x.groupId === gid && x.status === 'joined'); }
 const gTags = (g) => `${tag(`${g.members}/${g.max}명`, g.members >= g.max ? 'red' : '')}${tag(esc(g.cost))}${g.beginner ? tag('초보자 가능') : ''}`;
 const gLines = (g) => `<span class="gtitle">${esc(g.title)}</span><span class="gwhen">${S.groupWhenLabel(g)}</span><span class="gsub">${sepd(esc(g.place), `걸어서 ${walkMin(g.dist)}분`)}</span>`;
@@ -220,7 +222,7 @@ PAGES.groups = () => {
   const joined = r.signups.filter(x => x.status === 'joined').length;
   return bar({ title: '동네 모임' }) + `<main>
     <div class="pagehead"><h1>이웃과 주 1회 만나요</h1><p>4~6명 작은 모임이에요. 닉네임만 보여요.</p></div>
-    ${joined ? `<div class="cells">${cell('mygroups', 'cal', 'green', `신청한 모임 ${joined}개`, '다음 일정과 채팅방')}</div><div class="sect">모임 전체</div>` : ''}
+    ${joined ? `<div class="cells">${cell('mygroups', 'cal', 'green', `신청한 모임 ${joined}개`, unreadAll() ? `채팅방 새 글 ${unreadAll()}개` : '다음 일정과 채팅방')}</div><div class="sect">모임 전체</div>` : ''}
     <div class="cells">${gs.length ? gs.map(g => `<button class="cell gcell" data-a="nav" data-to="group/${g.id}">${groupArt(g.art)}<span class="t">${gLines(g)}<span class="gsub">${esc(g.cost)} · ${g.members >= g.max ? '자리가 찼어요' : `${g.members}/${g.max}명`}</span></span><span class="end">${mySignup(r, g.id) ? tag('신청함', 'green') : chev}</span></button>`).join('') : '<div class="empty">지금 모집 중인 모임이 없어요.</div>'}</div>
     <footer class="foot">전화로도 신청할 수 있어요. <b>${esc(s.settings.desk.phone)}</b></footer>
   </main>`;
@@ -240,31 +242,79 @@ PAGES.group = (gid) => {
       ${info('building', '운영', esc(g.host))}
     </div>
     ${g.desc ? `<div class="card"><h3>모임 소개</h3><p>${esc(g.desc)}</p></div>` : ''}
+    ${su ? rsvpCard(g, su) : ''}
     ${su ? `<div class="card"><h3>신청했어요</h3><p>모임 전날 이음이가 한 번 더 알려 드려요. 첫 모임이 끝나면 어떠셨는지 한 번만 여쭤볼게요${r.consents.firstFeedback ? '' : ' (지금은 꺼 두셨어요)'}.</p></div>` : ''}
     <footer class="foot">모임에서는 닉네임(${esc(r.nick)})만 보여요. 수급 여부나 상담 내용은 공개되지 않아요.</footer>
-    <div class="cta">${su ? `<button class="btn" data-a="nav" data-to="gchat/${g.id}">${icon('chat', 20, 2)}모임 채팅방 가기</button><button class="btn sm line" data-a="leave" data-g="${g.id}">신청 취소</button>`
+    <div class="cta">${su ? `<button class="btn" data-a="nav" data-to="gchat/${g.id}">${icon('chat', 20, 2)}모임 채팅방 가기${newBadge(G.unread(g, su, r.id))}</button><button class="btn sm line" data-a="leave" data-g="${g.id}">신청 취소</button>`
       : `<button class="btn" data-a="join" data-g="${g.id}" ${full ? 'disabled' : ''}>${full ? '자리가 다 찼어요' : '참여 신청하기'}</button>`}</div>
   </main>`;
 };
 
+const newBadge = (n) => n ? `<span class="nb" aria-label="새 글 ${n}개">${n > 9 ? '9+' : n}</span>` : '';
+function rsvpCard(g, su) {
+  const nx = S.nextSession(g); const rs = G.rsvpOf(su, g);
+  const state = !rs ? '' : rs.yes ? `${icon('check', 18, 2.4)}간다고 알렸어요` : '쉰다고 알렸어요';
+  return `<div class="card rsvp"><h3>다음 모임 · ${S.fmtDate(nx).replace(/^\d+월 /, '')} ${S.fmtTime(nx)}</h3>
+    ${state ? `<p class="st">${state}</p>` : '<p>오실지 미리 알려 주시면 이웃들이 기다려요.</p>'}
+    <div class="btnrow"><button class="btn sm ${rs && rs.yes ? 'done' : 'line'}" data-a="rsvp" data-g="${g.id}" data-v="1" aria-pressed="${!!(rs && rs.yes)}">갈게요</button><button class="btn sm ${rs && !rs.yes ? 'done' : 'line'}" data-a="rsvp" data-g="${g.id}" data-v="0" aria-pressed="${!!(rs && !rs.yes)}">이번엔 쉬어요</button></div></div>`;
+}
 PAGES.gchat = (gid) => {
   const g = S.group(gid); if (!g) return PAGES.groups();
-  return bar({ back: true, title: g.title }) + `<main><div class="chat" id="gchatlist"></div><div class="chatfoot">${inbar('gchat', '이웃에게 인사를 남겨 보세요')}</div></main>`;
+  return bar({ back: true, html: `<div class="who">${groupArt(g.art, 'sm')}<div><b>${esc(g.title)}</b><small id="gsub">${gSub(g)}</small></div></div>` })
+    + `<main><div class="chat" id="gchatlist" aria-live="polite"></div><div class="chatfoot"><div class="quick" id="gquick">${gQuick(g)}</div>${inbar('gchat', '이웃에게 한마디 남겨 보세요')}</div></main>`;
 };
+function gSub(g) {
+  const r = S.me(); const rs = G.rsvpOf(mySignup(r, g.id), g); const nx = S.nextSession(g);
+  return `${g.members}명 · ${S.fmtDate(nx).split(' ')[2][0]} ${S.fmtTime(nx)}${rs ? (rs.yes ? ' · 참석' : ' · 쉼') : ''}`;
+}
+function gQuick(g) {
+  const rs = G.rsvpOf(mySignup(S.me(), g.id), g);
+  const q = [['안녕하세요', '안녕하세요. 잘 부탁드려요.']];
+  if (!rs || !rs.yes) q.push(['이번 주 갈게요', '이번 모임 갈게요.']);
+  if (!rs || rs.yes) q.push(['이번엔 못 가요', '이번 모임은 못 가요.']);
+  q.push(['뭘 챙겨 가요?', '뭘 챙겨 가면 돼요?'], ['어디서 만나요?', '어디서 만나요?']);
+  return q.map(([l, t]) => `<button class="chip" data-a="gq" data-t="${esc(t)}">${esc(l)}</button>`).join('');
+}
+let gnote = null, gdraft = '', gTimer = null; const gSpoken = new Set();
 function gchatHTML() {
   const g = S.group(param), r = S.me(); if (!g) return '';
-  const head = `<div class="sysnote">같은 모임 이웃끼리 나누는 방이에요. 닉네임만 보여요.</div>`;
-  return head + (g.chat.length ? g.chat.map(c => c.rid === r.id
-    ? `<div class="row me"><div class="col"><div class="bub">${esc(c.text)}</div></div></div>`
-    : `<div class="row"><span class="gav">${esc(c.who[0])}</span><div class="col"><span class="who">${esc(c.who)}</span><div class="bub">${esc(c.text)}</div></div></div>`).join('')
-    : '<div class="empty">아직 대화가 없어요. 먼저 인사해 보세요.</div>');
+  const t = S.now(); const vis = G.shown(g, t); const pend = G.pending(g, t);
+  let out = `<div class="sysnote">같은 모임 이웃끼리 나누는 방이에요. 닉네임만 보여요.</div>`;
+  let prev = null;
+  vis.forEach(c => {
+    if (c.rid === r.id) { out += `<div class="row me"><div class="col"><div class="bub">${esc(c.text)}</div></div></div>`; prev = '\u0000me'; return; }
+    const host = G.isHost(c); const first = prev !== c.who; prev = c.who;
+    out += `<div class="row${first ? '' : ' cont'}">${first ? `<span class="gav${host ? ' host' : ''}" aria-hidden="true">${host ? icon('building', 18, 2) : esc(c.who[0])}</span>` : '<span class="avsp"></span>'}<div class="col">${first ? `<span class="who">${esc(c.who)}${c.auto ? '<em class="auto">자동 안내</em>' : ''}</span>` : ''}<div class="bub">${esc(c.text)}</div></div></div>`;
+  });
+  if (!vis.length) out += '<div class="empty">아직 대화가 없어요. 먼저 인사해 보세요.</div>';
+  if (pend.length) { const w = pend[0].who; out += `<div class="row"><span class="gav${G.isHost(pend[0]) ? ' host' : ''}" aria-hidden="true">${G.isHost(pend[0]) ? icon('building', 18, 2) : esc(w[0])}</span><div class="col"><span class="who">${esc(w)}</span><div class="bub typing" aria-label="${esc(w)} 님이 쓰는 중"><i></i><i></i><i></i></div></div></div>`; }
+  if (gnote === 'sick') out += `<div class="pnote"><b>${icon('lock', 16, 2)}나에게만 보여요</b><p>몸이 불편하시면 이음이에게 말씀해 주세요.<br>가까운 병원을 알려 드려요.</p><div class="chips"><button class="chip" data-a="nav" data-to="chat">이음이와 대화</button><button class="chip" data-a="nav" data-to="clinics">병원 보기</button></div></div>`;
+  if (gnote === 'low') out += `<div class="pnote"><b>${icon('lock', 16, 2)}나에게만 보여요</b><p>마음이 무거운 날엔 이음이에게 이야기해 주세요.<br>담당자에게 연락을 부탁할 수도 있어요.</p><div class="chips"><button class="chip" data-a="nav" data-to="chat">이음이와 대화</button><button class="chip" data-a="nav" data-to="ask">담당자에게 요청</button></div></div>`;
+  return out;
+}
+// 채팅방에 올리기: 위급한 말·전화번호·주소는 한 번 묻는다
+function gsend(v, force) {
+  v = (v || '').trim(); if (!v) return;
+  if (!force) {
+    const pc = G.precheck(v);
+    if (pc) { gdraft = v; return gconfirm(pc); }
+  }
+  let fx = null;
+  S.update(s => { const g = s.groups.find(x => x.id === param); const r = S.me(); fx = G.talk(s, g, r, v); const su = r.signups.find(x => x.groupId === g.id && x.status === 'joined'); if (su) su.readAt = Math.max(...g.chat.map(c => c.at)); });
+  if (fx && (fx.sick || fx.low)) gnote = fx.sick ? 'sick' : 'low';
+  closeLayers(); update();
+}
+function gconfirm(pc) {
+  if (pc.kind === 'emergency') return sheet(`<h3>${icon('alert', 22, 2)}지금 위급하신가요?</h3><p>이웃들이 함께 보는 방이라<br>바로 도와드리기 어려워요.<br>${pc.suicide ? '마음이 많이 힘드시면 109에,<br>위급하면 119에 전화하세요.' : '위급하면 지금 119에 전화하세요.'}</p>
+    <div class="btns"><a class="btn danger" href="tel:119" data-a="logcall" data-name="119">119 전화</a>${pc.suicide ? '<a class="btn line" href="tel:109" data-a="logcall" data-name="109">109 상담전화</a>' : ''}<button class="btn line" data-a="gToEumi">이음이에게 말하기</button><button class="btn line sm" data-a="gAnyway">그래도 채팅방에 올리기</button></div>`);
+  return sheet(`<h3>${pc.kind === 'phone' ? '전화번호가 들어 있어요' : '집 주소가 들어 있어요'}</h3><p>이 방의 이웃 모두에게 보여요.<br>그래도 올릴까요?</p><div class="btns"><button class="btn" data-a="gAnyway">올리기</button><button class="btn line sm" data-a="gFix">고쳐 쓰기</button></div>`);
 }
 
 PAGES.mygroups = () => {
   const r = S.me();
   const sus = r.signups.filter(x => x.status === 'joined');
   return bar({ back: true, title: '내 모임' }) + `<main><div class="sect">신청한 모임 ${sus.length}개</div>
-    <div class="cells">${sus.length ? sus.map(x => { const g = S.group(x.groupId); if (!g) return ''; const nx = S.nextSession(g); return `<button class="cell" data-a="nav" data-to="group/${g.id}">${groupArt(g.art, 'sm')}<span class="t"><b>${esc(g.title)}</b><small>다음 ${S.fmtDate(nx)} ${S.fmtTime(nx)} · 참석 ${x.attended.length}회</small></span>${chev}</button>`; }).join('')
+    <div class="cells">${sus.length ? sus.map(x => { const g = S.group(x.groupId); if (!g) return ''; const nx = S.nextSession(g); return `<button class="cell" data-a="nav" data-to="group/${g.id}">${groupArt(g.art, 'sm')}<span class="t"><b>${esc(g.title)}</b><small>다음 ${S.fmtDate(nx)} ${S.fmtTime(nx)} · 참석 ${x.attended.length}회</small></span>${newBadge(G.unread(g, x, r.id))}${chev}</button>`; }).join('')
       : `<div class="empty">아직 신청한 모임이 없어요.</div>`}</div>
     <div class="pad"><button class="btn line" data-a="nav" data-to="groups">동네 모임 둘러보기</button></div></main>`;
 };
@@ -390,7 +440,7 @@ PAGES.about = () => {
   const s = S.get();
   return bar({ back: true, title: '안내' }) + `<main>
     <div class="ghero">${avatar(64)}<div><h1>이음이</h1><p class="gsub">이음허브 앱의 대화 도우미예요. 사람이 아니고, 정해진 범위에서만 답해요.</p></div></div>
-    <div class="card" style="margin-top:0"><h3>이음이가 하는 일</h3><ul><li>원하는 시간에 가볍게 안부를 여쭤요.</li><li>누군가와 시간을 보내고 싶다고 하시면 그때 동네 모임을 알려 드려요.</li><li>몸이 아프다고 하시면 동네 협력 의료기관을 이어 드려요.</li><li>생활이 어려우시면 담당자가 맞는 기관에 이어 드리고, 도움이 잘 도착했는지 여쭤봐요.</li><li>긴급한 표현이 나오면 병원 안내보다 119가 먼저예요.</li></ul></div>
+    <div class="card" style="margin-top:0"><h3>이음이가 하는 일</h3><ul><li>원하는 시간에 가볍게 안부를 여쭤요.</li><li>누군가와 시간을 보내고 싶다고 하시면 그때 동네 모임을 알려 드려요.</li><li>몸이 아프다고 하시면 동네 협력 의료기관을 이어 드려요.</li><li>생활이 어려우시면 담당자가 맞는 기관에 이어 드리고, 도움이 잘 도착했는지 여쭤봐요.</li><li>긴급한 표현이 나오면 병원 안내보다 119가 먼저예요.</li><li>모임 채팅방에서는 닉네임만 보여요. 전화번호나 위급한 말은 올리기 전에 한 번 더 여쭤봐요.</li></ul></div>
     <div class="card"><h3>이음이가 하지 않는 일</h3><ul><li>카메라와 녹음을 쓰지 않아요.</li><li>대화 내용을 담당자에게 보내지 않아요. 확인 요청과 사유만 가요.</li><li>모임 이웃에게 수급 여부나 상담 내용을 알리지 않아요.</li><li>이음이의 판단에는 한계가 있어요. 급할 때는 119를 직접 누르세요.</li></ul></div>
     <div class="card"><h3>앱이 어려우면</h3><p>${esc(s.settings.desk.name)}<br>${esc(s.settings.desk.hours)} · ${esc(s.settings.desk.phone)}<br>창구와 전화로도 같은 모임을 신청할 수 있어요.</p></div>
     <div class="pad"></div></main>`;
@@ -515,6 +565,9 @@ function render() {
   if (!S.me()) { route = 'onboard'; }
   else { [route, param] = parseHash(); if (!PAGES[route] || route === 'onboard') route = 'home'; }
   if (route === 'chat') { const r = S.me(); r.messages.forEach(m => revealed.add(m.id)); }
+  if (route === 'gchat' && S.me() && !mySignup(S.me(), param)) { route = 'group'; history.replaceState(null, '', '#group/' + param); }   // 신청한 사람만 채팅방에 들어간다
+  if (route !== 'gchat') gnote = null;
+  if (route === 'gchat') { const g = S.group(param); if (g) { G.shown(g).forEach(c => gSpoken.add(c.id)); S.update(() => { const su = mySignup(S.me(), g.id); if (su) su.readAt = S.now(); }); } }
   paint();
   document.title = (TITLE[route] ? TITLE[route] + ' · ' : '') + '이음허브';
   window.scrollTo(0, 0);
@@ -533,7 +586,12 @@ function update(first) {
     requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
   } else if (route === 'gchat') {
     const box = document.getElementById('gchatlist'); if (!box) return;
+    const g = S.group(param); if (!g) return;
     box.innerHTML = gchatHTML(); requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
+    const qk = document.getElementById('gquick'); if (qk) qk.innerHTML = gQuick(g);
+    const sub = document.getElementById('gsub'); if (sub) sub.innerHTML = gSub(g);
+    G.shown(g).forEach(c => { if (gSpoken.has(c.id)) return; gSpoken.add(c.id); if (c.rid !== S.me().id) speak(`${c.who}. ${c.text}`); });
+    clearTimeout(gTimer); const p = G.pending(g); if (p.length) gTimer = setTimeout(() => update(), Math.max(60, p[0].at - S.now() + 40));
   } else if (!first && route !== 'onboard') {
     // 다른 화면은 입력칸이 없으면 다시 그린다
     const act = document.activeElement;
@@ -554,8 +612,9 @@ function pumpReveal() {
     update();
   }, delay);
 }
+function speak(text) { if (prefs.tts && 'speechSynthesis' in self && text) { const u = new SpeechSynthesisUtterance(text.replace(/\n/g, ' ')); u.lang = 'ko-KR'; u.rate = .95; speechSynthesis.speak(u); } }
 function onReveal(m) {
-  if (prefs.tts && 'speechSynthesis' in self && m.text) { const u = new SpeechSynthesisUtterance(m.text.replace(/\n/g, ' ')); u.lang = 'ko-KR'; u.rate = .95; speechSynthesis.speak(u); }
+  speak(m.text);
   if (m.card && m.card.type === 'call' && m.card.auto && !m.dialed) {
     const cl = S.clinic(m.card.id); m.dialed = true;
     if (cl) setTimeout(() => { location.href = 'tel:' + tel(cl.phone); }, 400);
@@ -648,6 +707,16 @@ const ACT = {
     S.update(s => { const r = S.me(); const su = r.signups.find(x => x.groupId === gid); if (su) su.status = 'left'; const g = s.groups.find(x => x.id === gid); g.members = Math.max(0, g.members - 1); });
     toast('신청을 취소했어요'); render();
   },
+  gq: (el) => gsend(el.dataset.t),
+  gAnyway: () => gsend(gdraft, true),
+  gFix: () => { closeLayers(); const i = document.getElementById('in-gchat'); if (i) { i.value = gdraft; syncSendBtn(i); i.focus(); } },
+  gToEumi: () => { closeLayers(); send(gdraft); },
+  rsvp: (el) => {
+    const gid = el.dataset.g, yes = el.dataset.v === '1';
+    const rs = G.rsvpOf(mySignup(S.me(), gid), S.group(gid)); if (rs && rs.yes === yes) return;
+    S.update(s => { const g = s.groups.find(x => x.id === gid); G.quickRsvp(s, g, S.me(), yes); });
+    toast(yes ? '간다고 모임방에 알렸어요' : '쉰다고 모임방에 알렸어요'); const y = scrollY; paint(); scrollTo(0, y);
+  },
   setClinic: (el) => { S.update(() => { S.me().clinicId = el.dataset.c; }); toast('자주 가는 병원으로 정했어요'); },
   logcall: (el) => { if (!S.me()) return; S.update(() => S.pushMsg(S.me(), { from: 'sys', kind: 'call', text: `${el.dataset.name}에 전화를 걸었어요.` })); },
   askPick: (el) => askConfirm(el.dataset.v),
@@ -716,11 +785,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
   const input = f.querySelector('input'); const v = input.value; input.value = ''; syncSendBtn(input);
-  if (f.dataset.form === 'gchat') {
-    if (!v.trim()) return;
-    S.update(s => { const g = s.groups.find(x => x.id === param); const r = S.me(); g.chat.push({ id: S.uid('gc'), rid: r.id, who: r.nick, text: v.trim(), at: S.now() }); });
-    return;
-  }
+  if (f.dataset.form === 'gchat') { gsend(v); return; }
   send(v);
 });
 document.addEventListener('input', (e) => {

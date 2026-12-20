@@ -5,7 +5,7 @@
 
 const KEY = 'eumhub-v4';
 const V = 5;
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export { HOUR, DAY };
 
@@ -533,6 +533,13 @@ function seed() {
   const E = mkRes({ name: '최○○', age: 49, joinedAt: t - 120 * DAY, care: careA(t - 120 * DAY, [t - 95 * DAY, t - 66 * DAY, t - 37 * DAY, t - 9 * DAY]), interests: ['탁구'], signups: [{ groupId: 'g5', at: t - 18 * DAY, status: 'joined', attended: [t - 14 * DAY, t - 7 * DAY], firstAt: t - 14 * DAY, askedFirst: true }], neighbor: true, askedNeighbor: true });
 
   const F = mkRes({ name: '박○○', nick: '박씨', age: 59, dong: '△△동', phone: '010-0000-0006', joinedAt: t - 12 * DAY, care: careA(t - 12 * DAY, []), via: '창구', usesApp: false, invite: { code: '246810', at: t - 12 * DAY, usedAt: null }, notes: ['창구 등록 · 앱은 아직 연결하지 않음'] });
+  // 모임방: 담당자 답을 기다리는 질문, 다음 모임 참석 응답
+  B.nick = '당구 김씨'; E.nick = '탁구 최씨';
+  groups[0].chat.push({ id: 'gc5', rid: B.id, who: B.nick, text: '당구장 근처에 차 댈 곳 있나요?', at: t - 20 * HOUR, q: true },
+    { id: 'gc6', who: '모임 안내(복지관)', text: '좋은 질문이에요.\n담당 선생님이 확인해서 여기에 남겨 드릴게요.', at: t - 20 * HOUR + 4000, auto: true, bot: true });
+  B.signups[0].rsvp = { for: nextSession(groups[0], t), yes: true, at: t - 20 * HOUR, why: '' };
+  E.signups[0].rsvp = { for: nextSession(groups[4], t), yes: false, at: t - 5 * HOUR, why: '몸이 불편' };
+  groups[4].chat.push({ id: 'gc7', rid: E.id, who: E.nick, text: '이번 주는 몸이 안 좋아서 쉴게요.', at: t - 5 * HOUR }, { id: 'gc8', who: '라켓 정씨', text: '에고, 몸조리 잘하세요. 다음에 봬요.', at: t - 5 * HOUR + 3000, bot: true });
   const pv = (tok, status, sentAt, at, serviceAt, log) => ({ tok, sentAt, status, at, serviceAt: serviceAt || null, note: '', log: log || [] });
   const alerts = [
     { id: uid('al'), residentId: null, type: 'referral', route: 'screen', subject: '□□동', name: '윤○○', age: 52, dong: '□□동', phone: '010-0000-0107', reason: '병원·응급실 고립 선별 의뢰 · 혼자 삶, 아플 때 연락할 사람 없음, 음주 걱정', memo: '저혈당으로 응급실 내원 · 오늘 귀가', q: { alone: '예', contact: '없음', alcohol: '줄이기 어려움' }, owner: '', mhc: false, bi: false, dischargeAt: t + 4 * HOUR, reporter: { role: '○○병원 응급실 간호사', phone: '031-000-4000' }, at: t - 3 * HOUR, status: 'new', staffId: 'st2', log: [{ at: t - 3 * HOUR, by: '의뢰 기관', text: '병원 의뢰 접수 · ○○병원 · 주민 동의 확인함' }] },
