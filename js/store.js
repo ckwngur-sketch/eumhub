@@ -5,7 +5,7 @@
 
 const KEY = 'eumhub-v4';
 const V = 5;
-export const VERSION = '1.4.0';
+export const VERSION = '1.4.1';
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export { HOUR, DAY };
 

@@ -1,5 +1,5 @@
 // 이음허브 서비스 워커: 한 번 열면 인터넷 없이도 열린다
-const CACHE = 'eumhub-v10';
+const CACHE = 'eumhub-v11';
 const FILES = [
   './', './index.html', './staff.html', './provider.html', './report.html', './refer.html', './manifest.webmanifest', './manifest-staff.webmanifest',
   './css/app.css', './css/staff.css',

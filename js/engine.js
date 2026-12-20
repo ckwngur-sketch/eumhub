@@ -7,6 +7,7 @@
 //  - AI 판단에는 한계가 있으므로 긴급할 때 119로 바로 가는 길은 항상 열어 둔다.
 
 import { now, fmtTime, pushMsg, markReplied, raiseAlert, group, nextSession, groupWhenLabel, fmtDate, staffById, facts, hasJong, arriveAnswer } from './store.js';
+import { talk as groupTalk } from './gchat.js';
 
 export const iga = (w) => { const c = w.charCodeAt(w.length - 1); return w + ((c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28) ? '이' : '가'); };
 const squash = (t) => t.replace(/\s+/g, '').replace(/[.!?~…,]/g, '');
@@ -734,8 +735,10 @@ function askedOfEumi(s, r, n, raw, isQ) {
   if (/(며칠|몇일|무슨요일|오늘날짜|오늘이몇|몇월|오늘이무슨|무슨날)/.test(n)) return { text: `오늘은 ${fmtDate(now())}이에요.` };
   if (/(날씨|비와|비오|비온|비올|비가(와|오|온|올)|눈와|눈오|눈온|눈올|눈이(와|오|온|올)|기온|미세먼지|일기예보)/.test(n) && (isQ || /(어때|알려|어떨|올까|오나|오려나)/.test(n))) return { text: '저는 창밖을 볼 수 없어서 날씨는 알 수 없어요. 지금 밖은 어떤가요?', await: 'weather' };
   if (/(모임.{0,4}(취소|그만|빠지|안갈|못갈|못가|안가))/.test(n)) return { text: '신청한 모임은 ‘내 모임’에서 취소할 수 있어요. 한 번 쉬는 건 취소하지 않으셔도 괜찮아요.', chips: [{ label: '내 모임 보기', act: 'nav', to: 'mygroups' }] };
-  if (/(모임.{0,8}(언제|몇시|며칠|무슨요일)|다음모임|내모임|모임일정|신청한모임)/.test(n)) {
+  if (/(모임.{0,8}(언제|몇시|며칠|무슨요일|어디|장소|위치)|다음모임|내모임|모임일정|신청한모임)/.test(n)) {
     const mine = r.signups.filter(x => x.status === 'joined').map(x => group(x.groupId)).filter(Boolean);
+    const where = /(어디|장소|위치)/.test(n) && !/(언제|몇시|며칠|무슨요일|다음모임|내모임|모임일정|신청한모임)/.test(n);
+    if (!mine.length && where) return null;
     if (!mine.length) return { text: '아직 신청한 모임이 없어요. 가까운 모임을 보여 드릴까요?', chips: [{ label: '동네 모임 보기', act: 'nav', to: 'groups' }] };
     return { text: mine.map(g => { const nx = nextSession(g); return `${g.title}: ${fmtDate(nx)} ${fmtTime(nx)}, ${g.place}`; }).join('\n'), chips: [{ label: '내 모임 보기', act: 'nav', to: 'mygroups' }] };
   }
@@ -913,6 +916,27 @@ function several(s, r, parts) {
   }
 }
 
+// 신청한 모임에 대한 말. 모임방으로 이어 주거나, 이번 모임 참석 여부를 모임방에 대신 전한다.
+const ROOMWORD = /(채팅방|모임방|단톡|단체방|대화방|톡방)/;
+const SKIPWORD = /(못가|못갈|못간|못나가|못나갈|빠질|빠진다|빠져야|쉴게|쉴께|쉬어야|쉰다고|쉬겠|안갈|못간다)/;
+const GOWORD = /(갈게|갈께|갈거|간다고|갑니다|나갈게|나갈께|참석할|참석한다|참석하겠)/;
+function myGroupTalk(s, r, n, isQ) {
+  const mine = r.signups.filter(x => x.status === 'joined').map(x => group(x.groupId)).filter(g => g && g.open !== false);
+  const named = mine.filter(g => n.includes(g.interest.split('·')[0]) || n.includes(g.title.replace(/\s/g, '')));
+  if (ROOMWORD.test(n) || (/모임/.test(n) && /(사람|이웃|분들|회원).{0,8}(얘기|이야기|대화|인사|말(하|걸))/.test(n))) {
+    if (!mine.length) return { text: '모임 채팅방은 모임을 신청하면 들어갈 수 있어요. 가까운 모임을 보여 드릴까요?', chips: [{ label: '동네 모임 보기', act: 'nav', to: 'groups' }] };
+    const gs = named.length ? named : mine;
+    return { text: `${gs.length === 1 ? gs[0].title + ' 채팅방에서' : '모임 채팅방에서'} 같은 모임 이웃과 이야기할 수 있어요.\n글을 쓰기 어려우시면 아래쪽 단추(안녕하세요, 이번 주 갈게요)를 누르셔도 돼요.`, chips: gs.slice(0, 3).map(g => ({ label: `${g.title} 채팅방`, act: 'nav', to: `gchat/${g.id}` })) };
+  }
+  if (!mine.length || (isQ && !/(전해|알려|말해)/.test(n)) || !(/모임/.test(n) || named.length)) return null;
+  if (/(취소|그만둘|그만할|그만두|탈퇴|안나갈래|끊)/.test(n)) return null;
+  const skip = SKIPWORD.test(n), go = !skip && GOWORD.test(n);
+  if (!skip && !go) return null;
+  const g = named[0] || mine.slice().sort((a, b) => nextSession(a) - nextSession(b))[0];
+  const nx = nextSession(g); const when = `${fmtDate(nx).replace(/^\d+월 \d+일 /, '')} ${fmtTime(nx)}`;
+  return { text: `${g.title}(${when}) 모임방에 ${skip ? '이번엔 쉬신다고' : '가신다고'} 전할까요?`, chips: [{ label: '네, 전해 줘요', act: 'rsvp', g: g.id, yes: go }, { label: '아니요', act: 'noop' }] };
+}
+
 function core(s, r, raw, n, retried) {
   const aw = r.ctx.await; r.ctx.await = null;
   const fb = r.ctx.fb || 0; r.ctx.fb = 0;
@@ -936,6 +960,9 @@ function core(s, r, raw, n, retried) {
 
   // 위험·급한 일은 앞에서 무엇을 물었든 먼저 본다(‘언제부터 그러셨어요?’ 뒤의 ‘살 만큼 살았어’)
   if (aw && !['palp', 'ideation', 'fall'].includes(aw)) { const pre = more(s, r, n, raw, isQ); if (pre && pre.urgent) return send(r, pre); }
+
+  // 신청한 모임 이야기: 채팅방 가기, 이번 모임 간다/못 간다 전하기
+  const mg = myGroupTalk(s, r, n, isQ); if (mg) return send(r, mg);
 
   // 2) 앞 질문에 이어지는 대답
   if (aw === 'palp') {
@@ -1048,6 +1075,11 @@ function offerGroups(s, r, ints, wantsCompany) {
   const g = s.groups.find(x => x.interest === nm && x.open !== false);
   if (!g) return noGroupYet(s, r, nm);
   const when = `이번 ${groupWhenLabel(g)}`;
+  // 이미 신청한 모임이면 다시 권하지 않고 다음 만남과 채팅방을 알려 준다
+  if (r.signups.some(x => x.groupId === g.id && x.status === 'joined')) {
+    eumi(r, `${JOSA[nm] || nm} 좋죠! 신청해 두신 ${iga(g.title)} ${when}에 있어요.\n채팅방에서 이웃들과 미리 이야기 나눠 보세요.`, { chips: [{ label: `${g.title} 채팅방`, act: 'nav', to: `gchat/${g.id}` }] });
+    return;
+  }
   const lead = wantsCompany
     ? `우리 동네에 ${when} ${iga(g.title)} 있어요. 같은 동네 이웃 ${g.members}명이 만나요.`
     : `${JOSA[nm] || nm} 좋죠! 같이 하실 분들이 있으면 더 재미있을 거예요. ${when} ${iga(g.title)} 있는데, 보여 드릴까요?`;
@@ -1093,6 +1125,14 @@ export function chip(s, r, c) {
       else eumi(r, `알려 주셔서 고마워요.\n담당자가 ${cs ? cs.provider : '기관'}에 확인하고 다시 연락드릴게요.`);
       return;
     }
+    case 'rsvp': {
+      pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r);
+      const g = s.groups.find(x => x.id === c.g); if (!g) return;
+      groupTalk(s, g, r, c.yes ? '이번 모임 갈게요.' : '이번 모임은 못 가요.');
+      eumi(r, `${g.title} 모임방에 ${c.yes ? '가신다고' : '쉬신다고'} 남겼어요. 이웃들 답은 채팅방에서 보실 수 있어요.`, { chips: [{ label: '채팅방 가기', act: 'nav', to: `gchat/${g.id}` }] });
+      return;
+    }
+    case 'noop': pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r); eumi(r, '알겠어요. 전하지 않을게요.'); return;
     case 'again': pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r); eumi(r, '좋아요! 모임 전날 한 번 더 알려 드릴게요.'); return;
     case 'leave': {
       pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r);
