@@ -10,7 +10,7 @@ const PREF = 'eum-device';
 let saved = {}; try { saved = JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (e) { }
 const prefs = Object.assign({ fs: '', tts: false }, saved);
 const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch (e) { } applyPrefs(); };
-function applyPrefs() { document.documentElement.className = prefs.fs ? 'fs-' + prefs.fs : ''; }
+function applyPrefs() { const c = document.documentElement.classList; [...c].filter(x => x.startsWith('fs-')).forEach(x => c.remove(x)); if (prefs.fs) c.add('fs-' + prefs.fs); }   // 다른 클래스(시작 화면 등)는 건드리지 않는다
 applyPrefs();
 
 let route = 'home', param = null;

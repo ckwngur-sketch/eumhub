@@ -10,10 +10,40 @@
 <link rel="apple-touch-icon" href="icons/staff-apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="이음허브 담당자">
+<link rel="preload" href="fonts/Pretendard-Bold.subset.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/staff.css">
+<style>
+/* 시작 화면: 앱 글자·그림이 오기 전에 바로 그려지도록 여기에 둔다 */
+#splash{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#fff;font-family:Pretendard,-apple-system,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif;transition:opacity .3s ease,visibility 0s linear .3s}
+#splash svg{display:block;animation:sp-in .6s cubic-bezier(.2,.8,.2,1) both}
+#splash .w{text-align:center;animation:sp-up .5s .15s ease both}
+#splash b{display:block;font-size:28px;font-weight:700;letter-spacing:-.04em;color:#1e2124}
+#splash small{display:block;margin-top:4px;font-size:16px;font-weight:500;color:#58616a;letter-spacing:-.01em}
+#splash.out{opacity:0;visibility:hidden}
+html.splashing #app{opacity:0;transform:translateY(10px)}
+#app{transition:opacity .45s ease,transform .45s ease}
+@keyframes sp-in{from{opacity:0;transform:scale(.9)}}
+@keyframes sp-up{from{opacity:0;transform:translateY(8px)}}
+@media (prefers-reduced-motion:reduce){#splash svg,#splash .w{animation:none}html.splashing #app{transform:none}#app{transition:opacity .3s}}
+</style>
 </head>
 <body class="staff">
+<div id="splash" data-k="s" role="img" aria-label="이음허브 관리자용"><svg width="88" height="88" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#0e7a3e"/><g transform="translate(6.5 5.5)" fill="#fff" stroke="#fff"><path d="M14 25V12.5" stroke-width="2.6" stroke-linecap="round" fill="none"/><path d="M14 13.4C8.2 13.4 3.4 9.6 3.4 3.8 9.2 3.8 14 7.6 14 13.4Z" stroke="none"/><path d="M14 11.2c0-4.8 3.9-8.7 10.6-8.7 0 5.8-4.8 8.7-10.6 8.7Z" stroke="none" fill="#c9ecd4"/></g></svg><div class="w"><b>이음허브</b><small>관리자용</small></div></div>
+<script>
+/* 시작 화면은 창(탭)마다 처음 열 때 한 번. 자동 검사(webdriver)에서는 건너뛴다 */
+(function () {
+  var s = document.getElementById('splash'), d = document.documentElement, k = 'eumhub-splash-' + s.dataset.k, seen = false;
+  try { seen = sessionStorage.getItem(k) === '1'; sessionStorage.setItem(k, '1'); } catch (e) {}
+  if (seen || navigator.webdriver) { s.remove(); return; }
+  d.classList.add('splashing');
+  var t0 = Date.now(), done = false;
+  function go() { if (done) return; done = true; s.classList.add('out'); setTimeout(function () { d.classList.remove('splashing'); s.remove(); }, 320); }
+  function ready() { return document.getElementById('app').childElementCount > 0; }
+  (function wait() { var t = Date.now() - t0; if ((t > 1300 && ready()) || t > 3500) go(); else setTimeout(wait, 80); })();
+  s.addEventListener('click', function () { if (ready()) go(); });
+})();
+</script>
 <div id="app"></div>
 <script type="module" src="js/staff.js"></script>
 </body>
