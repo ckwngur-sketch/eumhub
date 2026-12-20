@@ -6,7 +6,7 @@
 //  - 긴급한 표현이 나오면 병원 안내보다 119가 먼저. 안전 알림 동의 시 지정 담당자에게 확인 요청과 '사유만' 전달.
 //  - AI 판단에는 한계가 있으므로 긴급할 때 119로 바로 가는 길은 항상 열어 둔다.
 
-import { now, fmtTime, pushMsg, markReplied, raiseAlert, group, nextSession, groupWhenLabel, fmtDate, staffById, facts, hasJong } from './store.js';
+import { now, fmtTime, pushMsg, markReplied, raiseAlert, group, nextSession, groupWhenLabel, fmtDate, staffById, facts, hasJong, arriveAnswer } from './store.js';
 
 export const iga = (w) => { const c = w.charCodeAt(w.length - 1); return w + ((c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28) ? '이' : '가'); };
 const squash = (t) => t.replace(/\s+/g, '').replace(/[.!?~…,]/g, '');
@@ -1069,7 +1069,7 @@ export function chip(s, r, c) {
     case 'helpReq':
       pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r);
       raiseAlert(s, r, 'help', c.v);
-      eumi(r, `담당자에게 요청을 보냈어요. ‘${c.v}’라는 사유만 전해져요.\n운영시간(${(staffById(r.consents.contactStaffId) || {}).hours || '평일 09:00–18:00'}) 중에 연락드릴 거예요.`, { card: { type: 'helpSent' } });
+      eumi(r, `담당자에게 요청을 보냈어요. ‘${c.v}’라는 사유만 전해져요.\n운영시간(${(staffById(r.consents.contactStaffId) || {}).hours || '평일 09:00–18:00'}) 중에 연락드려서 사정을 듣고, 도와줄 수 있는 곳에 이어 드릴게요.`, { card: { type: 'helpSent' } });
       return;
     case 'fb': {
       pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r);
@@ -1084,6 +1084,13 @@ export function chip(s, r, c) {
       } else {
         eumi(r, '괜찮아요. 다음 모임 때 가 보셔도 돼요.', { chips: [{ label: '다음 일정 보기', act: 'groups', ids: [c.g] }] });
       }
+      return;
+    }
+    case 'arr': {
+      pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r);
+      const cs = s.cases.find(x => x.id === c.c); arriveAnswer(s, r, cs, !!c.v);
+      if (c.v) eumi(r, '잘 받으셨다니 다행이에요.\n담당자에게도 전해 둘게요.');
+      else eumi(r, `알려 주셔서 고마워요.\n담당자가 ${cs ? cs.provider : '기관'}에 확인하고 다시 연락드릴게요.`);
       return;
     }
     case 'again': pushMsg(r, { from: 'me', text: c.label }); markReplied(s, r); eumi(r, '좋아요! 모임 전날 한 번 더 알려 드릴게요.'); return;

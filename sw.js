@@ -1,9 +1,9 @@
 // 이음허브 서비스 워커: 한 번 열면 인터넷 없이도 열린다
-const CACHE = 'eumhub-v8';
+const CACHE = 'eumhub-v9';
 const FILES = [
-  './', './index.html', './staff.html', './provider.html', './report.html', './manifest.webmanifest', './manifest-staff.webmanifest',
+  './', './index.html', './staff.html', './provider.html', './report.html', './refer.html', './manifest.webmanifest', './manifest-staff.webmanifest',
   './css/app.css', './css/staff.css',
-  './js/store.js', './js/engine.js', './js/art.js', './js/resident.js', './js/staff.js', './js/provider.js', './js/report.js',
+  './js/store.js', './js/engine.js', './js/art.js', './js/resident.js', './js/staff.js', './js/provider.js', './js/report.js', './js/refer.js',
   './fonts/Pretendard-Regular.subset.woff2', './fonts/Pretendard-SemiBold.subset.woff2',
   './fonts/Pretendard-Bold.subset.woff2', './fonts/Pretendard-Medium.subset.woff2',
   './icons/icon-192.png', './icons/icon-512.png', './icons/staff-192.png', './icons/staff-512.png',

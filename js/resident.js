@@ -71,7 +71,20 @@ const cell = (to, ic, cls, title, sub, end = chev) => `<button class="cell" data
 
 // ---------- 화면들 ----------
 const PAGES = {};
-const ST_WORD = { new: '전달됨', ack: '담당자 확인 중', done: '처리 완료' };
+const ST_WORD = { new: '전달됨', ack: '담당자 확인 중', done: '확인 끝' };
+// 담당자가 이어 준 지원(주민에게는 어느 기관이 무엇을 언제 주는지만 보인다)
+function linked(r) {
+  const t = S.now();
+  return S.get().cases.filter(c => c.residentId === r.id && (!c.closedAt || t - c.closedAt < 14 * S.DAY) && (c.agreeAt || !c.closedAt)).sort((a, b) => b.signalAt - a.signalAt);
+}
+function linkWord(c) {
+  if (!c.agreeAt) return { b: '담당자가 맞는 곳을 찾고 있어요', s: '사정을 듣고 도와줄 수 있는 기관에 이어 드려요', tag: ['찾는 중', 'amber'] };
+  if (c.providerMissing || !c.provider) return { b: c.support || '도움', s: '맡아 줄 곳을 다시 찾고 있어요', tag: ['다시 찾는 중', 'amber'] };
+  const day = S.fmtDate(c.firstServiceAt || c.agreeAt).replace(/ .요일$/, '');
+  if (c.arrivedAt) return { b: c.support, s: `${c.provider} · 잘 도착했어요`, tag: ['도착', ''] };
+  if (c.firstServiceAt && S.now() < c.firstServiceAt) return { b: c.support, s: `${c.provider} · ${day}부터`, tag: ['연결됨', 'green'] };
+  return { b: c.support, s: `${c.provider} · ${day}부터 · 받으셨는지 여쭤볼게요`, tag: ['확인 중', 'green'] };
+}
 
 PAGES.home = () => {
   const s = S.get(), r = S.me(), c = r.consents, t = S.now();
@@ -80,6 +93,7 @@ PAGES.home = () => {
   const l2 = wait ? '괜찮으시면 눌러서 알려 주세요.' : c.checkin ? `${everyWord(c.checkinEvery)} ${timeWord(c.checkinTime)}에 안부를 여쭤요` : '이야기하고 싶을 때 말 걸어 주세요';
   const next = r.signups.filter(x => x.status === 'joined').map(x => S.group(x.groupId)).filter(Boolean).map(g => ({ g, at: S.nextSession(g) })).sort((a, b) => a.at - b.at)[0];
   const ask = s.alerts.find(a => a.residentId === r.id && a.status !== 'done' && a.type === 'help');
+  const ln = linked(r).find(c => c.agreeAt && c.provider && !c.providerMissing && !c.arrivedAt);
   const big = (to, ic, cls, title, sub) => `<button class="cell big" data-a="nav" data-to="${to}"><span class="tile ${cls}">${icon(ic, 28)}</span><span class="t"><b>${title}</b><small>${sub}</small></span>${chev}</button>`;
   return bar({ menu: true }) + `<main>
     <div class="greet"><div class="date">${S.fmtDate(t)}</div><h1>${r.name ? esc(r.name) + '님, ' : ''}안녕하세요</h1></div>
@@ -90,7 +104,7 @@ PAGES.home = () => {
     <nav class="cells bigs" aria-label="바로 가기">
       ${big(next ? 'mygroups' : 'groups', 'people', 'green', '동네 모임', next ? `다음 모임 · ${DOW[new Date(next.at).getDay()]}요일 ${S.fmtTime(next.at)}` : '이웃과 주 1회 만나요')}
       ${big('clinics', 'hospital', 'blue', '병원에 전화', '우리 동네 병원')}
-      ${big(ask ? 'ask' : 'help', 'headset', 'amber', '도움 요청', ask ? `보낸 요청 · ${ST_WORD[ask.status]}` : '담당자에게 연락')}
+      ${big(ask || ln ? 'ask' : 'help', 'headset', 'amber', '도움 요청', ln ? `${esc(ln.provider)} 연결됨` : ask ? `보낸 요청 · ${ST_WORD[ask.status]}` : '담당자에게 연락')}
     </nav>
     <footer class="foot">전화로도 같은 도움을 받을 수 있어요.<br><b>${esc(s.settings.desk.phone)}</b> · ${esc(s.settings.desk.hours)}</footer>
   </main>`;
@@ -132,7 +146,7 @@ function chatHTML() {
     const noresp = m.kind === 'checkin' && !m.answered && (later || t - m.at > 6 * S.HOUR);
     out += eumiRow(`<div class="bub ${noresp ? 'faded' : ''} ${m.small ? 'small' : ''}">${esc(m.text)}</div>
       ${noresp ? '<span class="noresp">응답 없음</span>' : ''}
-      ${m.chips && !m.used && (m === lastEumi || m.kind === 'feedback' || m.kind === 'neighbor') ? `<div class="chips">${m.chips.map((c, k) => `<button class="chip" data-a="chip" data-m="${m.id}" data-k="${k}">${esc(c.label)}</button>`).join('')}</div>` : ''}`, prevFrom !== 'eumi' || broke);
+      ${m.chips && !m.used && (m === lastEumi || m.kind === 'feedback' || m.kind === 'neighbor' || m.kind === 'arrive') ? `<div class="chips">${m.chips.map((c, k) => `<button class="chip" data-a="chip" data-m="${m.id}" data-k="${k}">${esc(c.label)}</button>`).join('')}</div>` : ''}`, prevFrom !== 'eumi' || broke);
     if (m.card) out += cardHTML(m, r, s, m === lastPrompt);
     prevFrom = 'eumi';
   }
@@ -283,9 +297,10 @@ PAGES.clinics = () => {
 const REASONS = ['식사가 어려워요', '몸이 불편해요', '집에 문제가 있어요 (난방·수리 등)', '이야기 나눌 사람이 필요해요', '생활비가 걱정돼요', '병원에 같이 갈 사람이 필요해요'];
 PAGES.ask = () => {
   const s = S.get(), r = S.me(); const st = S.staffById(r.consents.contactStaffId);
-  const mine = s.alerts.filter(a => a.residentId === r.id).slice(0, 5);
+  const mine = s.alerts.filter(a => a.residentId === r.id).slice(0, 5); const lk = linked(r);
   return bar({ back: true, title: '담당자에게 요청' }) + `<main>
-    <div class="pagehead"><h1>어떤 일인가요?</h1><p>${esc(st ? st.name : '지정 담당자')} 한 곳에만 가요. 고른 사유만 전해지고 대화 내용은 전해지지 않아요.</p></div>
+    ${lk.length ? `<div class="pagehead"><h1>이어 드린 도움</h1></div><div class="cells">${lk.map(c => { const w = linkWord(c); return `<div class="cell"><span class="t"><b>${esc(w.b)}</b><small>${esc(w.s)}</small></span>${tag(w.tag[0], w.tag[1])}</div>`; }).join('')}</div>` : ''}
+    <div class="pagehead"><h1>${lk.length ? '다른 도움이 필요하세요?' : '어떤 일인가요?'}</h1><p><span class="ln">${esc(st ? st.name : '지정 담당자')} 한 곳에만 가요.</span><span class="ln">담당자가 사정을 듣고 맞는 기관에 이어 드려요.</span><span class="ln">고른 사유만 전해지고 대화 내용은 전해지지 않아요.</span></p></div>
     <div class="cells">${REASONS.map(x => `<button class="cell" data-a="askPick" data-v="${esc(x)}"><span class="t"><b>${esc(x)}</b></span>${chev}</button>`).join('')}
       <button class="cell" data-a="askOther"><span class="t"><b>직접 쓰기</b><small>짧게 적어 주세요</small></span>${chev}</button></div>
     ${mine.length ? `<div class="sect">보낸 요청</div><div class="cells">${mine.map(a => `<div class="cell"><span class="t"><b>${esc(a.reason.replace(/^긴급 표현 감지/, '긴급 표현'))}</b><small>${S.fmtShort(a.at)}${a.result ? ' · ' + esc(a.result) : ''}</small></span>${tag(ST_WORD[a.status], a.status === 'done' ? '' : a.status === 'ack' ? 'green' : 'amber')}</div>`).join('')}</div>` : ''}
@@ -375,7 +390,7 @@ PAGES.about = () => {
   const s = S.get();
   return bar({ back: true, title: '안내' }) + `<main>
     <div class="ghero">${avatar(64)}<div><h1>이음이</h1><p class="gsub">이음허브 앱의 대화 도우미예요. 사람이 아니고, 정해진 범위에서만 답해요.</p></div></div>
-    <div class="card" style="margin-top:0"><h3>이음이가 하는 일</h3><ul><li>원하는 시간에 가볍게 안부를 여쭤요.</li><li>누군가와 시간을 보내고 싶다고 하시면 그때 동네 모임을 알려 드려요.</li><li>몸이 아프다고 하시면 동네 협력 의료기관을 이어 드려요.</li><li>긴급한 표현이 나오면 병원 안내보다 119가 먼저예요.</li></ul></div>
+    <div class="card" style="margin-top:0"><h3>이음이가 하는 일</h3><ul><li>원하는 시간에 가볍게 안부를 여쭤요.</li><li>누군가와 시간을 보내고 싶다고 하시면 그때 동네 모임을 알려 드려요.</li><li>몸이 아프다고 하시면 동네 협력 의료기관을 이어 드려요.</li><li>생활이 어려우시면 담당자가 맞는 기관에 이어 드리고, 도움이 잘 도착했는지 여쭤봐요.</li><li>긴급한 표현이 나오면 병원 안내보다 119가 먼저예요.</li></ul></div>
     <div class="card"><h3>이음이가 하지 않는 일</h3><ul><li>카메라와 녹음을 쓰지 않아요.</li><li>대화 내용을 담당자에게 보내지 않아요. 확인 요청과 사유만 가요.</li><li>모임 이웃에게 수급 여부나 상담 내용을 알리지 않아요.</li><li>이음이의 판단에는 한계가 있어요. 급할 때는 119를 직접 누르세요.</li></ul></div>
     <div class="card"><h3>앱이 어려우면</h3><p>${esc(s.settings.desk.name)}<br>${esc(s.settings.desk.hours)} · ${esc(s.settings.desk.phone)}<br>창구와 전화로도 같은 모임을 신청할 수 있어요.</p></div>
     <div class="pad"></div></main>`;
@@ -681,7 +696,7 @@ function askConfirm(reason) {
     <div class="btns"><button class="btn" data-a="askSend" data-v="${esc(reason)}">요청 보내기</button><button class="btn line sm" data-a="close">취소</button></div>`);
 }
 function sendAsk(reason) {
-  S.update(s => { const r = S.me(); S.raiseAlert(s, r, 'help', reason); S.markReplied(s, r); S.pushMsg(r, { from: 'eumi', text: `담당자에게 ‘${reason}’ 요청을 보냈어요. 확인되면 연락드릴 거예요.` }); });
+  S.update(s => { const r = S.me(); S.raiseAlert(s, r, 'help', reason); S.markReplied(s, r); S.pushMsg(r, { from: 'eumi', text: `담당자에게 ‘${reason}’ 요청을 보냈어요.\n연락드려서 사정을 듣고, 도와줄 수 있는 곳에 이어 드릴게요.` }); });
   closeLayers(); toast('요청을 보냈어요'); render();
 }
 

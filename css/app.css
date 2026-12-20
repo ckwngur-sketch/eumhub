@@ -325,6 +325,9 @@ body.lk #app{background:#fff}
 .picks{display:flex;flex-wrap:wrap;gap:8px}
 .pick{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--g20);background:#fff;font-size:.94rem;font-weight:500;color:var(--g80)}
 .pick.on{border-color:var(--pr);background:var(--pr-w);color:var(--pr-t);font-weight:700;box-shadow:inset 0 0 0 1px var(--pr)}
+.lk .picks+.picks,.lk .picks+.field,.lk .field+.picks{margin-top:10px}
+.lk .ck{display:flex;align-items:flex-start;gap:10px;margin-top:12px;font-size:.94rem;line-height:1.45;cursor:pointer}
+.lk .ck input{flex:none;width:20px;height:20px;margin:1px 0 0;accent-color:var(--pr)}
 .urgent{display:flex;align-items:center;gap:12px;margin-top:16px;padding:12px 12px 12px 14px;border-radius:var(--r-s);background:var(--red-w);border:1px solid var(--red-l);font-size:.88rem;color:var(--g80)}
 .urgent a{flex:none;margin-left:auto;height:44px;min-width:56px;padding:0 14px;display:grid;place-items:center;border-radius:8px;background:var(--red);color:#fff;font-weight:700;text-decoration:none}
 .prog{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;font-size:.84rem;font-weight:600;color:var(--g40)}

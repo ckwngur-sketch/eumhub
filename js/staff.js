@@ -6,17 +6,17 @@ import { icon, mark, ic, dots } from './art.js';
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const { HOUR, DAY } = S;
-const TABS = ['today', 'alerts', 'cases', 'people', 'groups', 'metrics', 'org'];
+const TABS = ['today', 'alerts', 'cases', 'people', 'agencies', 'groups', 'metrics', 'org'];
 let tab = (location.hash.slice(1) || 'today');
 let alertFilter = 'open', caseFilter = 'open';
-const q = { alerts: '', cases: '', people: '' };   // 검색어
+const q = { alerts: '', cases: '', people: '', agencies: '' };   // 검색어
 // 이 기기 설정: 누가 쓰는지, 화면 잠금
 const DEV = 'eum-staff-device';
 let dev = {}; try { dev = JSON.parse(localStorage.getItem(DEV) || '{}') || {}; } catch (e) { }
 const saveDev = () => { try { localStorage.setItem(DEV, JSON.stringify(dev)); } catch (e) { } };
 let locked = !!dev.pin, simOpen = false, lastTouch = Date.now();
 
-const TYPE = { emergency: ['긴급', 'red'], noresponse: ['안부 무응답', 'amber'], help: ['도움 요청', 'green'], report: ['이웃 신고', 'amber'] };
+const TYPE = { emergency: ['긴급', 'red'], noresponse: ['안부 무응답', 'amber'], help: ['도움 요청', 'green'], report: ['이웃 신고', 'amber'], referral: ['병원 의뢰', 'amber'], arrival: ['지원 미도착', 'amber'] };
 const SIGNALS = ['함께 밥상 2회 연속 결석', '동의한 센서의 무활동 이상', '이웃지기의 관찰', '앱 안부 무응답(4단계)', '앱 긴급 표현(안전 알림)', '주민 도움 요청', '병원·응급실 고립 선별 의뢰', '응급실 알코올 단기개입 의뢰', '기타'];
 const STAGE_WORD = ['평소', '평소', '평소', '앱이 먼저 확인 중', '담당자 확인 요청됨'];
 const resName = (id) => { const r = S.resident(id); return r ? `${r.name}${r.age ? ` (${r.age})` : ''}` : '(삭제된 주민)'; };
@@ -49,7 +49,7 @@ const noHit = (k) => `<div class="empty">${q[k].trim() ? `‘${esc(q[k].trim())}
 const logList = (log, label = '기록') => log && log.length ? `<details class="more"><summary>${label} ${log.length}건</summary><ul>${log.slice(-8).map(l => `<li>${S.fmtShort(l.at)} · ${esc(l.text)}</li>`).join('')}</ul></details>` : '';
 
 // ---------- 머리(넓은 화면은 왼쪽 메뉴, 좁은 화면은 위 메뉴) ----------
-const NAV = [['today', '오늘', 'home'], ['alerts', '확인 요청', 'inbox'], ['cases', '사례', 'folder'], ['people', '주민', 'users'], ['groups', '소모임', 'cal'], ['metrics', '지표', 'chart'], ['org', '설정', 'settings']];
+const NAV = [['today', '오늘', 'home'], ['alerts', '확인 요청', 'inbox'], ['cases', '사례', 'folder'], ['people', '주민', 'users'], ['agencies', '연계 기관', 'building'], ['groups', '소모임', 'cal'], ['metrics', '지표', 'chart'], ['org', '설정', 'settings']];
 const me = () => { const s = S.get(); return s.staff.find(x => x.id === dev.me) || s.staff[0]; };
 function header() {
   const s = S.get();
@@ -76,7 +76,12 @@ function caseNext(c) {
   if (B && !c.visitAt) return { step: 'visit', label: '공동방문 기록', what: '간호·복지 공동방문 1회', due: null };
   if (!c.agreeAt) return B ? { step: 'agree', label: '결과·제공 예정일 회신', what: '기존 담당자에게 결과 회신', due: null } : { step: 'agree', label: '지원 합의 기록', what: '7일 내 지원 합의', due: d.agreeDue };
   if (c.providerMissing) return { step: 'agree', label: '제공처 다시 찾기', what: c.prov && c.prov.status === 'declined' ? '제공처 회신: 제공 어려움' : '제공처 미확보', due: null, miss: true };
-  if (!c.arrivedAt) return { step: 'arrive', label: B ? '도착 확인 회신 기록' : '도착 확인 기록', what: '첫 제공일 +3일 내 도착 확인', due: d.arriveDue };
+  if (!c.arrivedAt) {
+    const w = c.own && c.own.status, ra = c.resAsk;
+    const what = B ? (w === 'notyet' ? '기존 담당자: 아직 미도착 · 제공처 확인' : w === 'sent' ? '기존 담당자 회신 대기' : '첫 제공일 +3일 내 도착 확인')
+      : ra && ra.answer === 'no' ? '주민: 아직 못 받음 · 제공처 확인' : ra && !ra.answer ? '주민 도착 응답 대기' : '첫 제공일 +3일 내 도착 확인';
+    return { step: 'arrive', label: B ? '도착 확인 회신 기록' : '도착 확인 기록', what, due: d.arriveDue };
+  }
   return { step: 'close', label: B ? '허브 종료' : '사례 종료', what: '도착 확인 완료 · 종료 처리', due: null };
 }
 const dueState = (due) => { if (!due) return null; const left = due - S.now(); return left < 0 ? 'late' : left < 48 * HOUR ? 'soon' : 'ok'; };
@@ -104,7 +109,7 @@ const stTag = (id) => { const x = S.staffById(id); return x ? x.name.split(' ').
 const caseStaff = (c) => c.staffId || ((S.resident(c.residentId) || {}).consents || {}).contactStaffId;
 
 // 기록(누가 · 언제 · 무엇을) — 확인 요청, 사례, 주민 화면이 같은 모양을 쓴다
-const BY = (l) => l.by || (/^제공처 회신/.test(l.text) ? '제공처' : /^(요청 접수|같은 사유)/.test(l.text) ? '앱 자동' : /^이웃 신고 접수/.test(l.text) ? '신고자' : /^주민이 앱/.test(l.text) ? '주민' : '담당자');
+const BY = (l) => l.by || (/^제공처 회신/.test(l.text) ? '제공처' : /^기존 담당자 회신/.test(l.text) ? '기존 담당자' : /^(요청 접수|같은 사유)/.test(l.text) ? '앱 자동' : /^이웃 신고 접수/.test(l.text) ? '신고자' : /^주민이 앱/.test(l.text) ? '주민' : '담당자');
 function tl(items, max = 40) {
   const xs = items.slice().sort((a, b) => b.at - a.at).slice(0, max);
   return xs.length ? `<ol class="tl">${xs.map(l => `<li><time datetime="${new Date(l.at).toISOString()}">${S.fmtShort(l.at)}</time><b>${esc(BY(l))}</b><p>${l.ref ? `<span class="ref">${esc(l.ref)}</span>` : ''}${esc(l.text)}</p></li>`).join('')}</ol>` : '<p class="none">기록 없음</p>';
@@ -124,8 +129,8 @@ function caseLog(c) {
 }
 
 // 표 머리(정렬) · 목록 + 상세 틀
-const sort = { alerts: ['pri', 1], cases: ['due', 1], people: ['name', 1], groups: ['when', 1] };
-const sel = { alerts: null, cases: null, people: null, groups: null };
+const sort = { alerts: ['pri', 1], cases: ['due', 1], people: ['name', 1], agencies: ['kind', 1], groups: ['when', 1] };
+const sel = { alerts: null, cases: null, people: null, agencies: null, groups: null };
 const th = (k, c, label, cls = '') => { const on = sort[k][0] === c, up = sort[k][1] > 0;
   return `<th scope="col" class="${cls}" ${on ? `aria-sort="${up ? 'ascending' : 'descending'}"` : ''}><button class="sortb ${on ? 'on' : ''}" data-a="sort" data-k="${k}" data-c="${c}">${label}<i class="${on ? (up ? 'up' : 'dn') : ''}" aria-hidden="true"></i></button></th>`; };
 const tp = (label, cls = '') => `<th scope="col" class="${cls}">${label}</th>`;
@@ -168,9 +173,17 @@ function todayView() {
       <td class="c2">${duePill(n) || '<span class="s plain">기한 없음</span>'}<small>${n.due ? `${day(n.due)} 기한` : ''}</small></td>
       <td class="hm">${esc(stTag(caseStaff(c)))}</td>
       <td class="r cf"><button class="b o sm" data-a="cstep" data-s="${n.step}" data-id="${c.id}">${n.label}</button></td></tr>`;
+  const careT = careTodo();
+  const pRow = (x) => `<tr data-a="go" data-k="people" data-id="${x.r.id}">
+      <td class="hm"><span class="s plain">주민 관리</span></td>
+      <td class="c1"><button class="lnk" data-a="go" data-k="people" data-id="${x.r.id}"><span class="mo">주민 관리 · </span>${esc(resName(x.r.id))}</button><small>${esc(S.careLabel(x.r))}</small></td>
+      <td class="cf">${x.what}</td>
+      <td class="c2">${x.due ? duePill({ due: x.due }) : '<span class="s amber">미정</span>'}<small>${x.due ? `${day(x.due)} 기한` : ''}</small></td>
+      <td class="hm">${esc(stTag(x.r.consents.contactStaffId))}</td>
+      <td class="r cf"><button class="b o sm" data-a="${x.act}" data-r="${x.r.id}">${x.label}</button></td></tr>`;
   const rest = openC.length - todoC.length;
   const week = s.groups.filter(g => g.open !== false).map(g => ({ g, at: S.nextSession(g, t) })).filter(x => x.at - t < 7 * DAY).sort((a, b) => a.at - b.at).slice(0, 5);
-  const total = openA.length + todoC.length;
+  const total = openA.length + todoC.length + careT.length;
   const recent = [];
   s.alerts.forEach(a => (a.log || []).forEach(l => recent.push(Object.assign({}, l, { ref: `${(TYPE[a.type] || ['요청'])[0]} · ${S.alertWho(a).name}` }))));
   (s.audit || []).forEach(l => recent.push(l));
@@ -181,7 +194,7 @@ function todayView() {
     <div class="cols2">
     <section class="sec">
       <div class="sech"><h2>처리 대기<span class="n">${total}건</span></h2></div>
-      <div class="panel tscroll">${total ? `<table class="dt"><thead><tr>${tp('구분', 'hm')}${tp('대상')}${tp('내용')}${tp('상태 · 기한')}${tp('담당', 'hm')}${tp('<span class="sr">조치</span>')}</tr></thead><tbody>${openA.map(aRow).join('')}${todoC.map(cRow).join('')}</tbody></table>` : '<div class="empty">처리 대기 없음</div>'}</div>
+      <div class="panel tscroll">${total ? `<table class="dt"><thead><tr>${tp('구분', 'hm')}${tp('대상')}${tp('내용')}${tp('상태 · 기한')}${tp('담당', 'hm')}${tp('<span class="sr">조치</span>')}</tr></thead><tbody>${openA.map(aRow).join('')}${todoC.map(cRow).join('')}${careT.map(pRow).join('')}</tbody></table>` : '<div class="empty">처리 대기 없음</div>'}</div>
       ${rest > 0 ? `<p class="hint"><button class="b t" style="height:auto;padding:0" data-a="tab" data-v="cases">기한 여유 사례 ${rest}건</button></p>` : ''}
     </section>
     <div class="side">
@@ -195,6 +208,18 @@ function todayView() {
     </section>
     </div></div>
   </div>`;
+}
+
+// 허브가 맡은 주민: 월 1회 점검(3일 안), 6개월 재평가(14일 안), 관리 방식 미확인
+function careTodo() {
+  const t = S.now(); const out = [];
+  S.get().residents.forEach(r => {
+    if (!r.care || !r.care.mode) { out.push({ r, what: '허브 관리 방식 확인 · 기존 담당자 여부', due: null, act: 'careSet', label: '정하기' }); return; }
+    const d = S.careDue(r); if (!d) return;
+    if (d.reviewDue - t < 14 * DAY) out.push({ r, what: '6개월 재평가 · 이관 여부 결정', due: d.reviewDue, act: 'review', label: '재평가' });
+    else if (d.monthDue - t < 3 * DAY) out.push({ r, what: '월 1회 점검', due: d.monthDue, act: 'mcheck', label: '점검 기록' });
+  });
+  return out.sort((a, b) => (a.due || 0) - (b.due || 0));
 }
 
 // ---------- 확인 요청 ----------
@@ -234,6 +259,10 @@ function alertDetail(id) {
   return dhead(`${tw} · 접수 ${S.fmtShort(a.at)}`, esc(whoLabel(a)), alertStat(a) + (a.type === 'emergency' ? '<span class="s red">119 우선</span>' : '')) + `<div class="db">
     ${kv([['사유', esc(a.reason)], a.memo ? ['신고 메모', esc(a.memo)] : null, ['대상', `${esc(w.name)}${w.dong ? ` · ${esc(w.dong)}` : ''}`], ['연락처', telLink(w.phone)],
       a.type === 'report' ? ['신고자', `${esc((a.reporter && a.reporter.role) || '이웃')}${a.reporter && a.reporter.phone ? ' · ' + telLink(a.reporter.phone) : ''}`] : null,
+      ...(a.type === 'referral' ? [['의뢰 기관', `${esc((a.reporter && a.reporter.role) || '병원')}${a.reporter && a.reporter.phone ? ' · ' + telLink(a.reporter.phone) : ''}`],
+        ['선별 결과', a.q ? `혼자 사세요? ${esc(a.q.alone || '-')} · 아플 때 연락할 사람 ${esc(a.q.contact || '-')} · 술 ${esc(a.q.alcohol || '-')}` : '-'],
+        a.bi || a.mhc ? ['단기개입', `${a.bi ? '응급실 단기 상담 실시' : ''}${a.bi && a.mhc ? ' · ' : ''}${a.mhc ? '정신건강복지센터에도 의뢰' : ''}`] : null,
+        ['기존 담당자', a.owner ? esc(a.owner) : '<span class="muted">없음 · 모름</span>'], a.dischargeAt ? ['귀가 예정', S.fmtShort(a.dischargeAt)] : null, ['동의', '허브 의뢰·연락처 전달 동의 (의뢰 기관 확인)']] : []),
       ['지정 담당', `${esc(st.name || '미지정')} <button class="b t" data-a="assign" data-k="alerts" data-id="${a.id}">변경</button>`], ['경과', `접수 후 ${span(S.now() - a.at)}`], done ? ['결과', esc(a.result || '')] : null,
       oc ? ['진행 사례', `<button class="b t" data-a="go" data-k="cases" data-id="${oc.id}">사례 ${S.caseNo(oc)}</button>`] : null])}
     <div class="dact">${done ? '' : `${a.type === 'emergency' ? '<a class="b red" href="tel:119">119</a>' : ''}${tel ? `<a class="b q" href="tel:${tel}" aria-label="전화 ${esc(w.phone)}">${icon('phone', 16, 2)}전화</a>` : ''}${alertBtn(a, true)}`}${a.residentId ? `<button class="b q" data-a="go" data-k="people" data-id="${a.residentId}">주민 기록</button>` : ''}${a.status !== 'new' ? `<button class="b t" data-a="aundo" data-id="${a.id}">${done ? '완료 취소' : '확인 시작 취소'}</button>` : ''}</div>
@@ -241,18 +270,26 @@ function alertDetail(id) {
   </div>`;
 }
 const RESULTS = ['통화로 안전 확인', '방문해서 확인', '119 연계함', '연락 안 됨 → 방문 요청', '주민이 앱에서 응답함', '다른 기관이 이미 대응 중'];
+const RESULTS_BY = {
+  report: ['방문해서 확인 · 이상 없음', '방문해서 확인 · 도움 필요', '부재 → 다시 방문', '119 연계함', '다른 기관이 이미 대응 중'],
+  referral: ['통화 · 이어 묻기 완료', '방문 · 이어 묻기 완료', '연락 안 됨 → 다시 연락', '주민이 원하지 않음', '다른 기관이 이미 대응 중'],
+  arrival: ['제공처에 확인 · 일정 다시 잡음', '주민과 통화 · 받은 것 확인', '제공처 변경 필요 · 사례에서 다시 의뢰'],
+};
 function finishSheet(id) {
   const a = S.get().alerts.find(x => x.id === id); const rep = !a.residentId;
+  const oc = a.residentId && S.get().cases.find(c => c.residentId === a.residentId && !c.closedAt);
   sheet(`<h3>결과 기록 · ${esc(whoLabel(a))}</h3><p>${esc(a.reason)}</p>
-    <div class="field"><label for="f-res">결과</label><select id="f-res">${(rep ? ['방문해서 확인 · 이상 없음', '방문해서 확인 · 도움 필요', '부재 → 다시 방문', '119 연계함', '다른 기관이 이미 대응 중'] : RESULTS).map(x => `<option>${x}</option>`).join('')}</select></div>
+    <div class="field"><label for="f-res">결과</label><select id="f-res">${(RESULTS_BY[a.type] || RESULTS).map(x => `<option>${x}</option>`).join('')}</select></div>
     <div class="field"><label for="f-memo">메모</label><textarea id="f-memo" rows="2"></textarea></div>
-    <label class="ck"><input type="checkbox" id="f-case"> <span>사례 개설</span></label>
+    ${a.type === 'arrival' ? (oc ? `<p class="muted">사례 ${S.caseNo(oc)} 기록에 함께 남음</p>` : '') : `<label class="ck"><input type="checkbox" id="f-case" ${a.type === 'referral' ? 'checked' : ''}> <span>사례 개설</span></label>`}
     ${rep ? `<div class="field"><label for="f-name">주민 호칭</label><input id="f-name" value="${esc(a.name || '')}" placeholder="예: 302호 박○○"></div>` : ''}
     ${btns('완료로 기록', `data-a="finishSave" data-id="${id}"`)}`);
 }
 
 // ---------- 사례 ----------
 const PCLS = { sent: 'amber', accepted: 'green', done: 'green', declined: 'red' };
+const OCLS = { sent: 'amber', arrived: 'green', notyet: 'red' };
+const TRY_WORD = { sent: '회신 없이 변경', accepted: '접수 뒤 변경', done: '제공 뒤 변경', declined: '제공 어려움', changed: '제공처 변경' };
 function casesList() {
   const s = S.get();
   let cs = s.cases.slice();
@@ -307,8 +344,11 @@ function caseDetail(id) {
     <ol class="track">${steps.join('')}</ol>
     ${kv([['주민', `${esc(r.name || '')}${r.dong ? ` · ${esc(r.dong)}` : ''} <button class="b t" data-a="go" data-k="people" data-id="${c.residentId}">주민 기록</button>`], ['연락처', telLink(r.phone)],
       ['담당', `${esc(stTag(caseStaff(c)))} <button class="b t" data-a="assign" data-k="cases" data-id="${c.id}">변경</button>`], B && c.owner ? ['책임', `${esc(c.owner)} (기존 담당자)`] : null,
-      c.support ? ['지원', `${esc(c.support)}${c.provider ? ` · ${esc(c.provider)}` : ''}`] : null,
+      c.support ? ['지원', `${esc(c.support)}${c.provider ? ` · ${c.agencyId && S.agency(c.agencyId) ? `<button class="b t" data-a="go" data-k="agencies" data-id="${c.agencyId}">${esc(c.provider)}</button>` : esc(c.provider)}` : ''}`] : null,
       c.firstServiceAt ? ['첫 제공일', S.fmtShort(c.firstServiceAt)] : null,
+      (c.tries || []).length ? ['의뢰 이력', (c.tries || []).map(x => `${day(x.at)} ${esc(x.provider || '(제공처 없음)')} · ${TRY_WORD[x.status] || esc(x.status)}${x.note ? ` · ${esc(x.note)}` : ''}`).join('<br>')] : null,
+      B && (c.agreeAt || c.own) ? ['책임자 회신', `${c.own ? `<span class="s ${OCLS[c.own.status]}">${S.OWN_WORD[c.own.status]}</span> <span>${day(c.own.at)}${c.own.note ? ` · ${esc(c.own.note)}` : ''}</span>` : '<span class="muted">링크 미발송</span>'}${c.agreeAt && !c.closedAt ? ` <button class="b t" data-a="olink" data-id="${c.id}">${c.own ? '회신 링크' : '회신 링크 만들기'}</button>` : ''}`] : null,
+      !B && c.resAsk ? ['주민 도착 응답', c.resAsk.answer === 'yes' ? `받았어요 · ${day(c.resAsk.answeredAt)}` : c.resAsk.answer === 'no' ? `<span class="s amber">아직이요</span> ${day(c.resAsk.answeredAt)}` : `<span class="muted">${day(c.resAsk.at)} 앱으로 질문 · 응답 대기</span>`] : null,
       canLink || p ? ['제공처 회신', `${p ? `<span class="s ${PCLS[p.status]}">${S.PROV_WORD[p.status]}</span> <span>${day(p.at)}${p.note ? ` · ${esc(p.note)}` : ''}</span>` : '<span class="muted">링크 미발송</span>'}${canLink ? ` <button class="b t" data-a="plink" data-id="${c.id}">${p ? '회신 링크' : '회신 링크 만들기'}</button>` : ''}`] : null,
       c.followNote ? ['이어 묻기', esc(c.followNote)] : null])}
     <div class="dact">${n && n.miss ? `<button class="b q" data-a="cstep" data-s="close" data-id="${c.id}">미확보로 종료</button>` : ''}<button class="b q" data-a="cnote" data-id="${c.id}">메모</button><button class="b q" data-a="print" data-v="case" data-id="${c.id}">${icon('file', 16, 2)}기록지 인쇄</button>${lastStep(c) ? `<button class="b t" data-a="cundo" data-id="${c.id}">${lastStep(c)[1]} 취소</button>` : ''}</div>
@@ -330,20 +370,22 @@ function undoStep(c, why) {
   const k = ls[0];
   if (k === 'close') c.closedAt = null;
   if (k === 'arrive') c.arrivedAt = null;
-  if (k === 'agree') { c.agreeAt = null; c.providerMissing = false; c.firstServiceAt = null; c.prov = null; }
+  if (k === 'agree') { c.agreeAt = null; c.providerMissing = false; c.firstServiceAt = null; c.prov = null; c.own = null; c.resAsk = null; }
   if (k === 'visit') { c.visitAt = null; c.followAt = null; }
   if (k === 'follow') { c.followAt = null; c.followNote = ''; }
   logCase(c, `기록 취소: ${ls[1]}${why ? ' · ' + why : ''}`);
 }
 function newCaseSheet(preset = {}) {
   const s = S.get();
+  const pr = S.resident(preset.residentId) || s.residents[0]; const pc = (pr && pr.care) || {};
+  if (!preset.branch && pc.mode === 'B' && !pc.endedAt) preset = Object.assign({}, preset, { branch: 'B', owner: pc.owner });
   sheet(`<h3>새 사례 열기</h3>
     <div class="formgrid">
       <div class="field"><label for="n-res">주민</label><select id="n-res">${s.residents.map(r => `<option value="${r.id}" ${preset.residentId === r.id ? 'selected' : ''}>${esc(r.name)}${r.age ? ` (${r.age})` : ''} · ${esc(r.dong)}</option>`).join('')}</select></div>
       <div class="field"><label for="n-br">갈래</label><select id="n-br"><option value="A">A 허브 주관</option><option value="B" ${preset.branch === 'B' ? 'selected' : ''}>B 한시 보완</option></select></div>
       <div class="field"><label for="n-sig">신호</label><select id="n-sig">${SIGNALS.map(x => `<option ${x === preset.signal ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
       <div class="field"><label for="n-at">신호 시각</label><input id="n-at" type="datetime-local" value="${toInput(preset.at || S.now())}"></div>
-      <div class="field full"><label for="n-owner">기존 담당자 (B 갈래)</label><input id="n-owner" placeholder="예: ○○동 행정복지센터 김○○"></div>
+      <div class="field full"><label for="n-owner">기존 담당자 (B 갈래)</label><input id="n-owner" value="${esc(preset.owner || '')}" placeholder="예: ○○동 행정복지센터 김○○"></div>
       <div class="field full"><label for="n-memo">메모</label><textarea id="n-memo" rows="2">${esc(preset.memo || '')}</textarea></div>
     </div>${btns('사례 열기', 'data-a="newCaseSave"')}`);
 }
@@ -356,16 +398,25 @@ function stepSheet(id, step) {
   if (step === 'visit') body = `<h3>공동방문 기록</h3>
     <div class="field"><label for="s-at">방문 시각</label><input id="s-at" type="datetime-local" value="${toInput(S.now())}"></div>
     <div class="field"><label for="s-note">방문 결과</label><textarea id="s-note" rows="3" placeholder="예: 진료 연결, 식사 전달 방법 정함"></textarea></div>`;
-  if (step === 'agree') body = `<h3>${B ? '결과·제공 예정일 회신' : '지원 합의 기록'}</h3>
+  if (step === 'agree') {
+    const ags = S.get().agencies.filter(a => a.active !== false); const retry = c.providerMissing || (c.prov && c.prov.status === 'declined');
+    const tried = new Set([...(c.tries || []).map(x => x.provider), retry ? c.provider : ''].filter(Boolean));
+    const curAg = retry ? '' : (c.agencyId || (S.agencyByName(c.provider) || {}).id || (c.provider ? '_' : ''));
+    const opt = (a) => `<option value="${a.id}" ${a.id === curAg ? 'selected' : ''}>${esc(a.name)}${tried.has(a.name) ? ' (이전 의뢰)' : ''}</option>`;
+    body = `<h3>${B ? '결과·제공 예정일 회신' : retry ? '제공처 다시 찾기' : '지원 합의 기록'}</h3>
+    ${tried.size ? `<p class="muted">이전 의뢰: ${[...(c.tries || []).map(x => `${esc(x.provider)} (${TRY_WORD[x.status] || x.status})`), retry && c.provider ? `${esc(c.provider)} (${c.prov && c.prov.status === 'declined' ? '제공 어려움' : '미확보'})` : ''].filter(Boolean).join(', ')}</p>` : ''}
     <div class="formgrid">
       <div class="field"><label for="s-at">합의 시각</label><input id="s-at" type="datetime-local" value="${toInput(S.now())}"></div>
-      <div class="field"><label for="s-sup">지원 내용</label><input id="s-sup" value="${esc(c.support || '')}" placeholder="예: 밑반찬 배달 주 2회"></div>
-      <div class="field"><label for="s-prov">제공처</label><input id="s-prov" value="${esc(c.provider || '')}" placeholder="예: ○○종합사회복지관"></div>
+      <div class="field"><label for="s-sup">지원 내용</label><input id="s-sup" list="svc-list" value="${esc(c.support || '')}" placeholder="예: 밑반찬 배달 주 2회"><datalist id="svc-list">${[...new Set(ags.flatMap(a => a.services))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+      <div class="field"><label for="s-ag">제공처 (연계 기관)</label><select id="s-ag"><option value="">고르기</option>${S.KINDS.map(k => { const xs = ags.filter(a => a.kind === k); return xs.length ? `<optgroup label="${k}">${xs.map(opt).join('')}</optgroup>` : ''; }).join('')}<option value="_" ${curAg === '_' ? 'selected' : ''}>목록에 없음 · 직접 입력</option></select></div>
+      <div class="field" id="s-prov-f" ${curAg === '_' ? '' : 'hidden'}><label for="s-prov">제공처 이름</label><input id="s-prov" value="${curAg === '_' ? esc(c.provider || '') : ''}" placeholder="예: ○○교회 나눔부"></div>
       <div class="field"><label for="s-first">첫 제공일</label><input id="s-first" type="datetime-local" value="${toInput(c.firstServiceAt || S.now() + 2 * DAY)}"></div>
     </div>
     <label class="ck"><input type="checkbox" id="s-link" checked> <span>제공처 회신 링크 만들기</span></label>
+    ${B ? `<label class="ck"><input type="checkbox" id="s-own" checked> <span>기존 담당자 회신 링크 만들기 (${esc(c.owner || '기존 담당자')})</span></label>` : ''}
     <label class="ck"><input type="checkbox" id="s-miss"> <span>제공처 미확보</span></label>`;
-  if (step === 'arrive') body = `<h3>${B ? '도착 확인 회신 기록' : '도착 확인 기록'}</h3>${c.prov && c.prov.status === 'done' ? `<p>제공처 회신: ${day(c.prov.serviceAt || c.prov.at)} 제공</p>` : ''}
+  }
+  if (step === 'arrive') body = `<h3>${B ? '도착 확인 회신 기록' : '도착 확인 기록'}</h3>${c.prov && c.prov.status === 'done' ? `<p>제공처 회신: ${day(c.prov.serviceAt || c.prov.at)} 제공</p>` : ''}${B ? `<p class="muted">${esc(c.owner || '기존 담당자')}가 전화·공문으로 알려 온 도착 확인을 대신 기록</p>` : ''}
     <div class="field"><label for="s-at">확인 시각</label><input id="s-at" type="datetime-local" value="${toInput(S.now())}"></div>
     <div class="field"><label for="s-note">확인 내용</label><input id="s-note" placeholder="예: 주민과 통화, 반찬 받은 것 확인"></div>`;
   if (step === 'close') body = `<h3>사례 종료</h3>
@@ -373,14 +424,20 @@ function stepSheet(id, step) {
   sheet(body + btns('기록', `data-a="stepSave" data-id="${id}" data-s="${step}"`));
 }
 function linkURL(tok) { return S.EMBED ? `https://이음허브-주소/provider.html#${tok}` : new URL('provider.html#' + tok, location.href).href; }
-function plinkSheet(id) {
+function linkPart(title, who, word, x) {
+  const url = linkURL(x.tok);
+  return `<h4>${title}</h4><p><b>${esc(who)}</b> · ${word}</p>
+    <div class="linkbox"><span>${esc(url)}</span><button class="b q" data-a="copy" data-v="${esc(url)}">복사</button><button class="b q" data-a="openProv" data-tok="${x.tok}">화면 열어 보기</button></div>
+    ${x.log.length ? `<ul class="logl" style="margin-top:8px">${x.log.map(l => `<li>${S.fmtShort(l.at)} · ${esc(l.text)}</li>`).join('')}</ul>` : ''}`;
+}
+function plinkSheet(id, which) {
   const c = S.get().cases.find(x => x.id === id);
-  if (!c.prov) S.update(() => { S.provSend(c); logCase(c, '제공처 회신 링크 만듦'); });
-  const p = c.prov; const url = linkURL(p.tok);
-  sheet(`<h3>제공처 회신 링크</h3><p><b>${esc(c.provider)}</b> · ${S.PROV_WORD[p.status]}</p>
-    <div class="linkbox"><span>${esc(url)}</span><button class="b q" data-a="copy" data-v="${esc(url)}">복사</button></div>
-    ${p.log.length ? `<ul class="logl" style="margin-top:8px">${p.log.map(l => `<li>${S.fmtShort(l.at)} · ${esc(l.text)}</li>`).join('')}</ul>` : ''}
-    ${btns('제공처 화면 열어 보기', `data-a="openProv" data-tok="${p.tok}"`, '닫기')}`);
+  if (which === 'prov' && !c.prov && c.provider && !c.providerMissing) S.update(() => { S.provSend(c); logCase(c, '제공처 회신 링크 만듦'); });
+  if (which === 'own' && !c.own) S.update(() => { S.ownSend(c); logCase(c, '기존 담당자 회신 링크 만듦'); });
+  sheet(`<h3>회신 링크 · 사례 ${S.caseNo(c)}</h3>
+    ${c.prov ? linkPart('제공처 회신', c.provider, S.PROV_WORD[c.prov.status], c.prov) : ''}
+    ${c.own ? linkPart('기존 담당자 회신', c.owner || '기존 담당자', S.OWN_WORD[c.own.status], c.own) : ''}
+    ${btns('', '', '닫기')}`);
 }
 
 // ---------- 주민 ----------
@@ -389,38 +446,56 @@ const appStat = (r) => { const ck = r.check || {};
   return !r.usesApp ? { o: 5, h: '<span class="s plain">앱 없음</span>' } : !r.consents.checkin ? { o: 4, h: '<span class="s plain">안부 알림 끔</span>' }
     : { o: ck.stage >= 4 ? 0 : ck.stage >= 3 ? 1 : 3, h: `<span class="s ${ck.stage >= 4 ? 'red' : ck.stage >= 3 ? 'amber' : 'green'}">${STAGE_WORD[ck.stage || 0]}</span>` }; };
 const mealDots = (r, n = 6) => { const meals = (r.meals || []).slice(-n); return meals.length ? `<span class="meals" role="img" aria-label="최근 ${meals.length}회 중 ${meals.filter(m => m.ok).length}회 참석">${meals.map(m => `<i class="${m.ok ? '' : 'x'}" title="${S.fmtShort(m.at)} ${m.ok ? '참석' : '결석'}"></i>`).join('')}</span>` : '<span class="muted">–</span>'; };
+function careCell(r) {
+  const d = S.careDue(r); const c = r.care || {};
+  if (!c.mode) return '<span class="s amber">확인 필요</span>';
+  if (c.endedAt) return `<span class="s plain">${c.end && c.end.kind === 'handover' ? '이관' : '종결'}</span><small>${day(c.endedAt)}</small>`;
+  if (c.mode === 'B') return '<span class="s plain">B 기존 담당</span>';
+  const t = S.now(); const rv = d.reviewDue - t < 14 * DAY, mo = d.monthDue - t < 3 * DAY;
+  return `<span class="s ${d.reviewDue < t || d.monthDue < t ? 'red' : rv || mo ? 'amber' : 'plain'}">A ${Math.floor((t - c.since) / (30 * DAY)) + 1}개월차</span><small>${rv ? `재평가 ${day(d.reviewDue)}` : `점검 ${day(d.monthDue)}`}</small>`;
+}
+function careRow(r) {
+  const c = r.care || {}; const d = S.careDue(r);
+  if (!c.mode) return ['허브 관리', `<span class="s amber">확인 필요</span> <button class="b t" data-a="careSet" data-r="${r.id}">정하기</button>`];
+  if (c.endedAt) return ['허브 관리', `${esc(S.careLabel(r))} · ${day(c.endedAt)}${c.end && c.end.note ? ` · ${esc(c.end.note)}` : ''} <button class="b t" data-a="careSet" data-r="${r.id}">다시 맡기</button>`];
+  if (c.mode === 'B') return ['허브 관리', `B 기존 담당자 · ${esc(c.owner || '')} <button class="b t" data-a="careSet" data-r="${r.id}">변경</button>`];
+  return ['허브 관리', `A 허브 주관 · ${day(c.since)}부터<br>재평가 ${day(d.reviewDue)} · ${leftWord(d.reviewDue - S.now())}<br>월 점검 ${d.lastCheck ? `최근 ${day(d.lastCheck)}` : '기록 없음'} · 다음 ${day(d.monthDue)} ${duePill({ due: d.monthDue })}
+    <span class="inline"><button class="b t" data-a="mcheck" data-r="${r.id}">점검 기록</button><button class="b t" data-a="review" data-r="${r.id}">재평가·이관</button><button class="b t" data-a="careSet" data-r="${r.id}">변경</button></span>`];
+}
 function peopleRows() {
   const s = S.get();
   let rs = s.residents.filter(r => hit('people', r.name, r.nick, r.dong, r.phone, (r.notes || []).join(' '), r.via));
-  rs = sorted('people', rs, { name: r => r.name, dong: r => r.dong || '', via: r => r.via === 'app' ? '앱' : r.via, stat: r => appStat(r).o, last: r => r.usesApp && r.check ? r.check.lastReplyAt : 0, staff: r => stTag(r.consents.contactStaffId) });
+  rs = sorted('people', rs, { care: r => S.careLabel(r), name: r => r.name, dong: r => r.dong || '', via: r => r.via === 'app' ? '앱' : r.via, stat: r => appStat(r).o, last: r => r.usesApp && r.check ? r.check.lastReplyAt : 0, staff: r => stTag(r.consents.contactStaffId) });
   return rs.map(r => {
     const openCase = s.cases.find(c => c.residentId === r.id && !c.closedAt); const miss2 = lastTwoMiss(r);
     return `<tr ${rowAttr('people', r.id)}>
       <td class="c1"><button class="lnk" data-a="sel" data-k="people" data-id="${r.id}" aria-expanded="${sel.people === r.id}">${esc(r.name)}${r.age ? ` (${r.age})` : ''}</button><small class="mo">${esc(r.dong)}</small></td>
       <td class="hm">${esc(r.dong)}</td>
       <td class="hm hd hn">${r.via === 'app' ? '앱 가입' : esc(r.via) + ' 등록'}</td>
+      <td class="hm hd hn">${careCell(r)}</td>
       <td class="c2">${appStat(r).h}</td>
       <td class="hm hd hn num">${r.usesApp && r.consents.checkin && r.check ? S.fmtAgo(r.check.lastReplyAt) : '<span class="muted">–</span>'}</td>
       <td class="cf nw ${(r.meals || []).length ? '' : 'hm'}">${mealDots(r)}${miss2 ? '<small class="warn">2회 연속 결석</small>' : ''}</td>
       <td class="hm hd hn"><span class="yn ${r.consents.phoneCheck ? '' : 'no'}">전화 ${r.consents.phoneCheck ? '동의' : '미동의'}</span> · <span class="yn ${r.consents.safetyAlert ? '' : 'no'}">안전 ${r.consents.safetyAlert ? '동의' : '미동의'}</span></td>
       <td class="cf ${openCase || miss2 ? '' : 'hm'}">${openCase ? `<button class="b t" data-a="go" data-k="cases" data-id="${openCase.id}">사례 ${S.caseNo(openCase)}</button>` : miss2 ? `<button class="b o sm" data-a="mealSignal" data-r="${r.id}">사례 열기</button>` : '<span class="muted">–</span>'}</td></tr>`;
-  }).join('') || `<tr><td colspan="8" class="cf">${s.residents.length ? noHit('people') : '<div class="empty">등록된 주민 없음</div>'}</td></tr>`;
+  }).join('') || `<tr><td colspan="9" class="cf">${s.residents.length ? noHit('people') : '<div class="empty">등록된 주민 없음</div>'}</td></tr>`;
 }
 function peopleView() {
   const s = S.get();
   if (sel.people && !S.resident(sel.people)) sel.people = null;
-  const table = `<div class="panel tscroll"><table class="dt"><thead><tr>${th('people', 'name', '주민')}${th('people', 'dong', '동네', 'hm')}${th('people', 'via', '등록', 'hm hd hn')}${th('people', 'stat', '이음이 안부')}${th('people', 'last', '마지막 응답', 'hm hd hn')}${tp('함께 밥상')}${tp('동의', 'hm hd hn')}${tp('사례')}</tr></thead><tbody id="list">${peopleRows()}</tbody></table></div>`;
+  const table = `<div class="panel tscroll"><table class="dt"><thead><tr>${th('people', 'name', '주민')}${th('people', 'dong', '동네', 'hm')}${th('people', 'via', '등록', 'hm hd hn')}${th('people', 'care', '허브 관리', 'hm hd hn')}${th('people', 'stat', '이음이 안부')}${th('people', 'last', '마지막 응답', 'hm hd hn')}${tp('함께 밥상')}${tp('동의', 'hm hd hn')}${tp('사례')}</tr></thead><tbody id="list">${peopleRows()}</tbody></table></div>`;
   return `<div class="wrap wide">${ph('주민', `등록 ${s.residents.length}명`, searchBox('people', '이름·동네·연락처 검색') + `<button class="b q" data-a="print" data-v="people">${icon('file', 16, 2)}명단 인쇄</button><button class="b" data-a="register">${icon('plus', 16, 2.4)}주민 등록</button>`)}<section class="sec">${md(table, sel.people ? personDetail(sel.people) : '', '주민 상세')}</section>
   ${s.requests.length ? `<section class="sec"><div class="sech"><h2>주민이 원하는 새 모임 <span class="n">${s.requests.length}건</span></h2></div><div class="panel"><ul class="mini">${s.requests.map(x => `<li><div><b>${esc(x.interest)}</b><small>${esc(x.dong)} · ${S.fmtShort(x.at)}</small></div></li>`).join('')}</ul></div></section>` : ''}
   </div>`;
 }
-const LISTS = { alerts: alertsList, cases: casesList, people: peopleRows, groups: groupRows };
+const LISTS = { alerts: alertsList, cases: casesList, people: peopleRows, agencies: () => agencyRows(), groups: groupRows };
 function personLog(r) {
   const s = S.get(); const xs = [{ at: r.joinedAt, by: r.via === 'app' ? '주민' : '담당자', text: `등록 · ${r.via === 'app' ? '앱 가입' : r.via}` }];
   s.alerts.filter(a => a.residentId === r.id).forEach(a => (a.log || []).forEach(l => xs.push(Object.assign({}, l, { ref: (TYPE[a.type] || ['요청'])[0] }))));
   s.cases.filter(c => c.residentId === r.id).forEach(c => caseLog(c).forEach(l => xs.push(Object.assign({}, l, { ref: '사례 ' + S.caseNo(c) }))));
   (r.meals || []).forEach(m => xs.push({ at: m.at, by: m.by || '담당자', text: `함께 밥상 ${m.ok ? '참석' : '결석'}` }));
   (r.log || []).forEach(l => xs.push(l));
+  ((r.care || {}).checks || []).forEach(x => { if (!(r.log || []).some(l => l.at === x.at && /^월 점검/.test(l.text))) xs.push({ at: x.at, by: x.by || '담당자', text: '월 점검' + (x.note ? ': ' + x.note : '') }); });
   return xs;
 }
 function personDetail(rid) {
@@ -430,7 +505,7 @@ function personDetail(rid) {
   const inv = r.invite && !r.invite.usedAt;
   const gs = r.signups.filter(x => x.status === 'joined').map(x => { const g = s.groups.find(y => y.id === x.groupId); return g ? `${esc(g.title)} (참석 ${x.attended.length}회)` : ''; }).filter(Boolean);
   return dhead(`${esc(r.dong)} · ${r.via === 'app' ? '앱 가입' : esc(r.via) + ' 등록'} ${day(r.joinedAt)}`, `${esc(r.name)}${r.age ? ` (${r.age})` : ''}`, appStat(r).h + (lastTwoMiss(r) ? '<span class="s red">밥상 2회 연속 결석</span>' : '')) + `<div class="db">
-    ${kv([['연락처', telLink(r.phone)], ['지정 담당', esc(st.name || '미지정')],
+    ${kv([['연락처', telLink(r.phone)], ['지정 담당', esc(st.name || '미지정')], careRow(r),
       ['앱', r.usesApp ? `사용 중${r.consents.checkin ? ` · 안부 ${esc(r.consents.checkinTime || '')}` : ' · 안부 알림 끔'}` : `미사용${inv ? ` · 초대 코드 <code>${r.invite.code.slice(0, 3)} ${r.invite.code.slice(3)}</code>` : ''} <button class="b t" data-a="invite" data-r="${r.id}">초대 코드</button>`],
       r.usesApp && r.consents.checkin ? ['마지막 응답', `${S.fmtShort(ck.lastReplyAt)} · ${S.fmtAgo(ck.lastReplyAt)}`] : null,
       ['동의', `<span class="yn ${r.consents.phoneCheck ? '' : 'no'}">전화 확인 ${r.consents.phoneCheck ? '동의' : '미동의'}</span> · <span class="yn ${r.consents.safetyAlert ? '' : 'no'}">안전 알림 ${r.consents.safetyAlert ? '동의' : '미동의'}</span>`],
@@ -481,6 +556,8 @@ function registerSheet() {
       <div class="field"><label for="g-dong">동네</label><select id="g-dong"><option>○○동</option><option>△△동</option><option>□□동</option></select></div>
       <div class="field"><label for="g-phone">연락처</label><input id="g-phone" type="tel" placeholder="010-0000-0000"></div>
       <div class="field full"><label for="g-staff">지정 담당</label><select id="g-staff">${s.staff.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="g-mode">기존 담당자</label><select id="g-mode"><option value="A">없음 → A 허브 주관 (6개월)</option><option value="B">있음 → B 한시 보완</option></select></div>
+      <div class="field" id="g-owner-f" hidden><label for="g-owner">기존 담당자 이름·소속</label><input id="g-owner" placeholder="예: ○○동 행정복지센터 김○○"></div>
     </div>
     <label class="ck"><input type="checkbox" id="g-app" checked> <span>앱 초대 코드 발급</span></label>
     <label class="ck"><input type="checkbox" id="g-phonecheck"> <span>전화 확인 동의</span></label>
@@ -488,6 +565,87 @@ function registerSheet() {
     <label class="ck"><input type="checkbox" id="g-ai"> <span>타 기관 정기 안부전화 수신 중 (이음이 안부 알림 끔)</span></label>
     <div class="field"><label for="g-memo">메모</label><input id="g-memo" placeholder="예: 당뇨, 원룸 독거"></div>
     ${btns('등록', 'data-a="registerSave"')}`);
+}
+
+// 허브 관리: 월 1회 점검 · 6개월 재평가(이관·연장·종결) · 방식 정하기
+function mcheckSheet(rid) {
+  const r = S.resident(rid);
+  sheet(`<h3>월 1회 점검 · ${esc(r.name)}</h3>
+    <div class="formgrid">
+      <div class="field"><label for="mc-at">점검 시각</label><input id="mc-at" type="datetime-local" value="${toInput(S.now())}"></div>
+      <div class="field"><label for="mc-how">방법</label><select id="mc-how"><option>전화</option><option>방문</option><option>함께 밥상에서 만남</option><option>앱 대화 확인</option></select></div>
+      <div class="field full"><label for="mc-note">확인한 내용</label><input id="mc-note" placeholder="예: 식사·약 복용 괜찮음, 반찬 배달 계속 받는 중"></div>
+    </div>${btns('기록', `data-a="mcheckSave" data-r="${rid}"`)}`, true);
+}
+function reviewSheet(rid) {
+  const s = S.get(); const r = S.resident(rid); const d = S.careDue(r) || {};
+  const open = s.cases.filter(c => c.residentId === rid && !c.closedAt);
+  sheet(`<h3>6개월 재평가 · ${esc(r.name)}</h3><p>${d.reviewDue ? `재평가 기한 ${day(d.reviewDue)} · ` : ''}월 점검 ${((r.care || {}).checks || []).length}회${open.length ? ` · 진행 중 사례 ${open.length}건 (도착 확인 뒤 이관 권장)` : ''}</p>
+    <div class="field"><label for="rv-res">결과</label><select id="rv-res"><option value="handover">이관 · 다른 기관이 이어서 맡음</option><option value="extend">연장 · 3개월 더 허브 주관</option><option value="end">종결 · 더 필요한 지원 없음</option></select></div>
+    <div class="field" id="rv-to-f"><label for="rv-to">이관 기관</label><select id="rv-to">${s.agencies.filter(a => a.active !== false).map(a => `<option ${a.id === 'ag5' ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="_">목록에 없음 · 직접 입력</option></select></div>
+    <div class="field" id="rv-other-f" hidden><label for="rv-other">이관 기관 이름</label><input id="rv-other"></div>
+    <div class="field"><label for="rv-note">재평가 메모</label><textarea id="rv-note" rows="2" placeholder="예: 반찬 배달·방문건강관리 정착 · 동 맞춤형복지팀 통합돌봄 계획으로 이관"></textarea></div>
+    ${btns('기록', `data-a="reviewSave" data-r="${rid}"`)}`);
+}
+function careSetSheet(rid) {
+  const r = S.resident(rid); const c = r.care || {};
+  sheet(`<h3>허브 관리 방식 · ${esc(r.name)}</h3>
+    <div class="field"><label for="cs-mode">기존 담당자</label><select id="cs-mode"><option value="A" ${c.mode !== 'B' ? 'selected' : ''}>없음 → A 허브 주관 (월 1회 점검 · 6개월 재평가)</option><option value="B" ${c.mode === 'B' ? 'selected' : ''}>있음 → B 한시 보완 (책임은 기존 담당자)</option></select></div>
+    <div class="field" id="cs-owner-f" ${c.mode === 'B' ? '' : 'hidden'}><label for="cs-owner">기존 담당자 이름·소속</label><input id="cs-owner" value="${esc(c.owner || '')}" placeholder="예: ○○동 행정복지센터 김○○"></div>
+    <div class="field"><label for="cs-since">시작일</label><input id="cs-since" type="date" value="${toInput(c.endedAt || !c.since ? S.now() : c.since).slice(0, 10)}"></div>
+    ${btns('저장', `data-a="careSetSave" data-r="${rid}"`)}`, true);
+}
+
+// ---------- 연계 기관 ----------
+function agStats(a) {
+  const cs = S.get().cases;
+  const cur = cs.filter(c => c.agencyId === a.id || (!c.agencyId && c.provider === a.name));
+  const tries = cs.flatMap(c => (c.tries || []).filter(x => x.agencyId === a.id || x.provider === a.name).map(x => Object.assign({ c }, x)));
+  const live = cur.filter(c => !c.providerMissing || (c.prov && c.prov.status === 'declined'));
+  const declined = tries.filter(x => x.status === 'declined').length + cur.filter(c => c.prov && c.prov.status === 'declined').length;
+  return { cur, tries, total: live.length + tries.length, open: cur.filter(c => !c.closedAt && !(c.prov && c.prov.status === 'declined')).length, arrived: cur.filter(c => c.arrivedAt).length, declined };
+}
+function agencyRows() {
+  const s = S.get();
+  let as = s.agencies.filter(a => hit('agencies', a.name, a.kind, a.contact, a.phone, (a.services || []).join(' '), a.note));
+  as = sorted('agencies', as, { name: a => a.name, kind: a => S.KINDS.indexOf(a.kind), n: a => agStats(a).open, dec: a => agStats(a).declined });
+  return as.map(a => { const st = agStats(a); return `<tr ${rowAttr('agencies', a.id).replace('class="', `class="${a.active === false ? 'done ' : ''}`)}>
+      <td class="c1"><button class="lnk" data-a="sel" data-k="agencies" data-id="${a.id}" aria-expanded="${sel.agencies === a.id}">${esc(a.name)}</button><small>${esc(a.kind)}</small></td>
+      <td class="cf hd hn">${dots((a.services || []).map(esc).join(' · '))}</td>
+      <td class="hm hd nw">${telLink(a.phone)}</td>
+      <td class="c2 num">${st.open}건<small>누적 ${st.total}건</small></td>
+      <td class="hm hd hn num">${st.arrived}건</td>
+      <td class="hm hd hn num">${st.declined ? `<span class="s amber">${st.declined}건</span>` : '0건'}</td>
+      <td class="cf">${a.active === false ? '<span class="s plain">의뢰 중지</span>' : '<span class="s green">의뢰 가능</span>'}</td></tr>`; }).join('') || `<tr><td colspan="7" class="cf">${noHit('agencies')}</td></tr>`;
+}
+function agenciesView() {
+  const s = S.get();
+  if (sel.agencies && !s.agencies.some(a => a.id === sel.agencies)) sel.agencies = null;
+  const table = `<div class="panel tscroll"><table class="dt"><thead><tr>${th('agencies', 'name', '기관')}${tp('서비스', 'hd hn')}${tp('연락처', 'hm hd')}${th('agencies', 'n', '진행 중')}${tp('도착', 'hm hd hn')}${th('agencies', 'dec', '거절', 'hm hd hn')}${tp('상태')}</tr></thead><tbody id="list">${agencyRows()}</tbody></table></div>`;
+  return `<div class="wrap wide">${ph('연계 기관', `의뢰 가능 ${s.agencies.filter(a => a.active !== false).length}곳`, searchBox('agencies', '기관·서비스 검색') + `<button class="b" data-a="agNew">${icon('plus', 16, 2.4)}기관 추가</button>`)}<section class="sec">${md(table, sel.agencies ? agencyDetail(sel.agencies) : '', '기관 상세')}</section></div>`;
+}
+function agencyDetail(id) {
+  const a = S.get().agencies.find(x => x.id === id); if (!a) return '';
+  const st = agStats(a);
+  const rows = [...st.cur.map(c => ({ c, at: c.agreeAt || c.signalAt, w: c.prov && c.prov.status === 'declined' ? '제공 어려움' : c.closedAt ? '종료' : c.arrivedAt ? '도착 확인' : c.prov ? S.PROV_WORD[c.prov.status] : '합의' })), ...st.tries.map(x => ({ c: x.c, at: x.at, w: TRY_WORD[x.status] || x.status, note: x.note }))].sort((x, y) => y.at - x.at);
+  return dhead(esc(a.kind), esc(a.name), a.active === false ? '<span class="s plain">의뢰 중지</span>' : '<span class="s green">의뢰 가능</span>') + `<div class="db">
+    ${kv([['서비스', (a.services || []).map(esc).join('<br>')], ['담당 부서', esc(a.contact || '-')], ['연락처', telLink(a.phone)], a.note ? ['메모', esc(a.note)] : null,
+      ['의뢰', `진행 중 ${st.open}건 · 도착 확인 ${st.arrived}건 · 제공 어려움 ${st.declined}건`]])}
+    <div class="dact"><button class="b q" data-a="agEdit" data-id="${a.id}">정보 수정</button><button class="b t" data-a="agToggle" data-id="${a.id}">${a.active === false ? '의뢰 재개' : '의뢰 중지'}</button></div>
+    <h3>의뢰 사례</h3>${rows.length ? `<ul class="mini">${rows.map(x => `<li><div><button class="b t" style="height:auto;padding:0" data-a="go" data-k="cases" data-id="${x.c.id}">사례 ${S.caseNo(x.c)} · ${esc(resName(x.c.residentId))}</button><small>${day(x.at)} · ${esc(x.c.support || '')}${x.note ? ' · ' + esc(x.note) : ''}</small></div><span>${esc(x.w)}</span></li>`).join('')}</ul>` : '<p class="none">의뢰 기록 없음</p>'}
+  </div>`;
+}
+function agencySheet(a) {
+  const e = a || {};
+  sheet(`<h3>${a ? '기관 정보 수정' : '연계 기관 추가'}</h3>
+    <div class="formgrid">
+      <div class="field full"><label for="ag-name">기관 이름</label><input id="ag-name" value="${esc(e.name || '')}"></div>
+      <div class="field"><label for="ag-kind">분야</label><select id="ag-kind">${S.KINDS.map(k => `<option ${k === e.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="field"><label for="ag-contact">담당 부서</label><input id="ag-contact" value="${esc(e.contact || '')}"></div>
+      <div class="field"><label for="ag-phone">연락처</label><input id="ag-phone" type="tel" value="${esc(e.phone || '')}"></div>
+      <div class="field full"><label for="ag-svc">서비스 (쉼표로 구분)</label><input id="ag-svc" value="${esc((e.services || []).join(', '))}" placeholder="예: 밑반찬 배달 주 2회, 도시락 배달"></div>
+      <div class="field full"><label for="ag-note">메모</label><input id="ag-note" value="${esc(e.note || '')}" placeholder="예: 정원이 차면 대기"></div>
+    </div>${btns(a ? '저장' : '추가', `data-a="agSave"${a ? ` data-id="${a.id}"` : ''}`)}`);
 }
 
 // ---------- 소모임 ----------
@@ -577,7 +735,7 @@ function metricsView() {
       <div class="kpi stat"><span>등록 주민</span><b>${s.residents.length}<small>명</small></b></div>
       <div class="kpi stat"><span>진행 중 사례</span><b>${s.cases.filter(c => !c.closedAt).length}<small>건</small></b><em>종료 ${s.cases.filter(c => c.closedAt).length}건</em></div>
       <div class="kpi stat"><span>진행 중 확인 요청</span><b>${s.alerts.filter(a => a.status !== 'done').length}<small>건</small></b><em>완료 ${s.alerts.filter(a => a.status === 'done').length}건</em></div>
-      <div class="kpi stat"><span>운영 모임</span><b>${s.groups.filter(g => g.open !== false).length}<small>개</small></b></div>
+      <div class="kpi stat"><span>A 허브 주관</span><b>${s.residents.filter(r => r.care && r.care.mode === 'A' && !r.care.endedAt).length}<small>명</small></b><em>이관 ${s.residents.filter(r => r.care && r.care.end && r.care.end.kind === 'handover').length}명</em></div>
     </div>
     <section class="sec"><div class="sech"><h2>지원 도착</h2></div>
       <div class="panel tscroll"><table class="dt mtb">${head}<tbody>
@@ -602,6 +760,7 @@ function metricsView() {
 function orgView() {
   const s = S.get();
   const rurl = S.EMBED ? 'https://이음허브-주소/report.html' : new URL('report.html', location.href).href;
+  const furl = S.EMBED ? 'https://이음허브-주소/refer.html' : new URL('refer.html', location.href).href;
   const fld = (label, attrs, value, full) => `<div class="field ${full ? 'full' : ''}"><label>${label}<input ${attrs} value="${esc(value)}"></label></div>`;
   return `<div class="wrap">${ph('설정', esc(me().name))}
     <section class="sec"><div class="sech"><h2>이 기기</h2></div>
@@ -609,9 +768,12 @@ function orgView() {
         <div class="field"><label>사용자<select data-dev="me">${s.staff.map(x => `<option value="${x.id}" ${x.id === me().id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label></div>
         <div class="field"><label>화면 잠금</label><div class="inline"><span class="s ${dev.pin ? 'green' : 'plain'}">${dev.pin ? '켜짐 · 10분 미사용 시 자동 잠금' : '꺼짐'}</span><button class="b q" data-a="pinSet">${dev.pin ? '비밀번호 바꾸기' : '비밀번호 정하기'}</button>${dev.pin ? '<button class="b t" data-a="pinOff">끄기</button>' : ''}</div></div>
       </div></div></section>
-    <section class="sec"><div class="sech"><h2>이웃 신고 주소</h2></div>
+    <section class="sec"><div class="sech"><h2>외부 입구 주소</h2></div>
       <div class="panel pad">
-        <div class="linkbox"><span>${esc(rurl)}</span><button class="b q" data-a="copy" data-v="${esc(rurl)}">복사</button><button class="b" data-a="openReport">신고 화면 열기</button></div></div></section>
+        <div class="field" style="margin:0 0 6px"><b>이웃 신고</b> · 통장·반장, 관리인, 동네 가게</div>
+        <div class="linkbox"><span>${esc(rurl)}</span><button class="b q" data-a="copy" data-v="${esc(rurl)}">복사</button><button class="b" data-a="openReport">신고 화면 열기</button></div>
+        <div class="field" style="margin:14px 0 6px"><b>병원 의뢰</b> · 응급실·병동 고립 선별, 알코올 단기개입</div>
+        <div class="linkbox"><span>${esc(furl)}</span><button class="b q" data-a="copy" data-v="${esc(furl)}">복사</button><button class="b" data-a="openRefer">의뢰 화면 열기</button></div></div></section>
     <section class="sec"><div class="sech"><h2>이음허브 창구</h2></div>
       <div class="panel pad"><div class="setrow">${fld('이름·위치', 'data-desk="name"', s.settings.desk.name, true)}${fld('전화', 'data-desk="phone" type="tel"', s.settings.desk.phone)}${fld('운영시간', 'data-desk="hours"', s.settings.desk.hours)}</div></div></section>
     <section class="sec"><div class="sech"><h2>협력 의료기관</h2></div>
@@ -660,6 +822,8 @@ const PRINT = {
     printDoc('사례 기록지', `<dl class="pkv"><dt>번호</dt><dd>${S.caseNo(c)}</dd><dt>주민</dt><dd>${esc(r.name || '')}${r.age ? ` (${r.age})` : ''} · ${esc(r.dong || '')} · ${esc(r.phone || '연락처 없음')}</dd>
       <dt>갈래</dt><dd>${B ? `B 한시 보완 · 기존 담당자 ${esc(c.owner || '')}` : 'A 허브 주관'}</dd><dt>신호</dt><dd>${esc(c.signal)} · ${S.fmtShort(c.signalAt)}</dd>
       <dt>지원</dt><dd>${esc(c.support || '아직 합의 전')}${c.provider ? ` · ${esc(c.provider)}` : ''}${c.providerMissing ? ' · 제공처 미확보' : ''}</dd>
+      ${(c.tries || []).length ? `<dt>의뢰 이력</dt><dd>${c.tries.map(x => `${day(x.at)} ${esc(x.provider)} · ${TRY_WORD[x.status] || x.status}${x.note ? ' · ' + esc(x.note) : ''}`).join('<br>')}</dd>` : ''}
+      ${B && c.own ? `<dt>기존 담당자 회신</dt><dd>${S.OWN_WORD[c.own.status]} · ${day(c.own.at)}</dd>` : ''}
       <dt>첫 제공일</dt><dd>${c.firstServiceAt ? S.fmtShort(c.firstServiceAt) : '-'}</dd><dt>상태</dt><dd>${c.closedAt ? `${day(c.closedAt)} 종료` : (caseNext(c) || {}).what || ''}</dd></dl>
       <h2>단계</h2>${ptable(['단계', '한 날', '기한'], steps)}
       <h2>기록</h2>${ptable(['일시', '내용'], (c.log || []).map(l => [S.fmtShort(l.at), esc(l.text)]))}
@@ -700,7 +864,7 @@ const pinSheet = () => sheet(`<h3>화면 잠금 비밀번호</h3><p>숫자 4자�
   ${btns('저장', 'data-a="pinSave"')}`, true);
 
 // ---------- 그리기 ----------
-const VIEWS = { today: todayView, alerts: alertsView, cases: casesView, people: peopleView, groups: groupsView, metrics: metricsView, org: orgView };
+const VIEWS = { today: todayView, alerts: alertsView, cases: casesView, people: peopleView, agencies: agenciesView, groups: groupsView, metrics: metricsView, org: orgView };
 function render() {
   if (locked) { if (!document.getElementById('pin')) { closeLayers(); app.className = 'locked'; app.innerHTML = lockView(); document.title = '잠김 · 이음허브 업무'; setTimeout(() => { const i = document.getElementById('pin'); if (i) i.focus(); }, 30); } return; }
   app.className = '';
@@ -726,7 +890,9 @@ function render() {
 const meTag = () => stTag(me().id);
 function logCase(c, text) { (c.log = c.log || []).push({ at: S.now(), by: meTag(), text }); }
 function openCase(s, o) {
-  const c = { id: S.uid('cs'), no: S.nextCaseNo(s, o.at), staffId: me().id, residentId: o.residentId, branch: o.branch || 'A', signal: o.signal, signalAt: o.at || S.now(), owner: o.owner || '', followAt: null, followNote: '', visitAt: null, agreeAt: null, support: '', provider: '', providerMissing: false, firstServiceAt: null, arrivedAt: null, closedAt: null, prov: null, log: [] };
+  const rc = ((s.residents.find(r => r.id === o.residentId) || {}).care) || {};
+  if (!o.branch && rc.mode === 'B' && !rc.endedAt) o = Object.assign({}, o, { branch: 'B', owner: o.owner || rc.owner });
+  const c = { id: S.uid('cs'), no: S.nextCaseNo(s, o.at), staffId: me().id, residentId: o.residentId, branch: o.branch || 'A', signal: o.signal, signalAt: o.at || S.now(), owner: o.owner || '', followAt: null, followNote: '', visitAt: null, agreeAt: null, support: '', provider: '', providerMissing: false, firstServiceAt: null, arrivedAt: null, closedAt: null, prov: null, own: null, tries: [], agencyId: '', log: [] };
   logCase(c, '사례 열림 · ' + o.signal + (o.memo ? ' · ' + o.memo : ''));
   s.cases.unshift(c); return c;
 }
@@ -791,22 +957,26 @@ const ACT = {
   },
   finish: (el) => finishSheet(el.dataset.id),
   finishSave: (el) => {
-    const res = val('f-res'), memo = val('f-memo'), mk = val('f-case'), nm = (val('f-name') || '').trim();
+    const res = val('f-res'), memo = val('f-memo'), mk = val('f-case'), nm = (val('f-name') || '').trim(); let nid = null;
     S.update(s => {
       const a = s.alerts.find(x => x.id === el.dataset.id); a.status = 'done'; a.result = res; a.log.push({ at: S.now(), by: meTag(), text: '완료: ' + res + (memo ? ' · ' + memo : '') });
+      if (a.type === 'arrival') { const oc = s.cases.find(c => c.residentId === a.residentId && !c.closedAt); if (oc) logCase(oc, `미도착 확인: ${res}${memo ? ' · ' + memo : ''}`); return; }
       if (!mk) return;
       let rid = a.residentId;
-      if (!rid) { // 이웃 신고: 미등록 주민을 먼저 등록
-        const t = S.now();
-        const r = { id: S.uid('r'), name: nm || a.name || a.subject, nick: '이웃', age: null, dong: a.dong || '', phone: '', via: '이웃 신고', usesApp: false, onboarded: true, joinedAt: t,
-          consents: { checkin: false, checkinTime: '19:00', checkinEvery: 1, quietDays: 3, contactStaffId: a.staffId, phoneCheck: false, safetyAlert: false, firstFeedback: false, updatedAt: t },
-          interests: [], messages: [], signups: [], check: { lastReplyAt: t, lastSentAt: t, stage: 0 }, ctx: {}, neighbor: null, meals: [], notes: [a.subject, '이웃 신고로 알게 됨 · 동의는 아직 받지 않음'] };
+      if (!rid) { // 이웃 신고·병원 의뢰: 미등록 주민을 먼저 등록
+        const t = S.now(); const ref = a.type === 'referral';
+        const r = { id: S.uid('r'), name: nm || a.name || a.subject, nick: ref ? '' : '이웃', age: a.age || null, dong: a.dong || '', phone: a.phone || '', via: ref ? '병원 의뢰' : '이웃 신고', usesApp: false, onboarded: true, joinedAt: t,
+          consents: { checkin: false, checkinTime: '19:00', checkinEvery: 1, quietDays: 3, contactStaffId: a.staffId, phoneCheck: ref, safetyAlert: false, firstFeedback: false, updatedAt: t },
+          care: ref ? (a.owner ? { mode: 'B', owner: a.owner, since: t } : { mode: 'A', owner: '', since: t, reviewDue: t + S.REVIEW_AFTER, checks: [] }) : null,
+          interests: [], messages: [], signups: [], check: { lastReplyAt: t, lastSentAt: t, stage: 0 }, ctx: {}, neighbor: null, meals: [],
+          notes: ref ? [`${(a.reporter && a.reporter.role) || '병원'} 의뢰 · 허브 의뢰·연락처 전달 동의`, a.memo].filter(Boolean) : [a.subject, '이웃 신고로 알게 됨 · 동의는 아직 받지 않음'] };
         s.residents.push(r); rid = r.id; a.residentId = rid;
       }
-      const sig = a.type === 'noresponse' ? '앱 안부 무응답(4단계)' : a.type === 'emergency' ? '앱 긴급 표현(안전 알림)' : a.type === 'report' ? '이웃지기의 관찰' : '주민 도움 요청';
-      openCase(s, { residentId: rid, signal: sig, at: a.at, memo: a.reason });
+      const sig = a.type === 'referral' ? S.REF_ROUTE[a.route] || '병원·응급실 고립 선별 의뢰' : a.type === 'noresponse' ? '앱 안부 무응답(4단계)' : a.type === 'emergency' ? '앱 긴급 표현(안전 알림)' : a.type === 'report' ? '이웃지기의 관찰' : '주민 도움 요청';
+      const c = openCase(s, { residentId: rid, signal: sig, at: a.at, memo: a.reason }); nid = c.id;
+      if (c.branch === 'A' && /이어 묻기 완료/.test(res)) { c.followAt = S.now(); c.followNote = memo || res; logCase(c, '이어 묻기: ' + c.followNote); }
     });
-    closeLayers(); toast(mk ? '완료 처리 · 사례 개설' : '완료 처리');
+    closeLayers(); toast(mk && nid ? '완료 처리 · 사례 개설' : '완료 처리');
   },
   newCase: () => S.get().residents.length ? newCaseSheet() : toast('주민 등록 필요'),
   newCaseSave: () => {
@@ -818,25 +988,72 @@ const ACT = {
   stepSave: (el) => {
     const step = el.dataset.s; const at = fromInput(val('s-at')) || S.now(); const id = el.dataset.id;
     if (step === 'agree' && !val('s-miss') && !(val('s-sup') || '').trim()) return toast('지원 내용 입력 필요');
+    const agId = val('s-ag') || ''; const ag = agId && agId !== '_' ? S.agency(agId) : null; const provName = ag ? ag.name : (val('s-prov') || '').trim();
+    if (step === 'agree' && !val('s-miss') && !provName) return toast('제공처 선택 필요');
     let link = false;
     S.update(s => {
       const c = s.cases.find(x => x.id === id);
       if (step === 'follow') { c.followAt = at; c.followNote = val('s-note'); logCase(c, '이어 묻기: ' + (c.followNote || '')); }
-      if (step === 'visit') { c.visitAt = at; c.followAt = c.followAt || at; logCase(c, '공동방문: ' + (val('s-note') || '')); }
+      if (step === 'visit') { c.visitAt = at; c.visitNote = val('s-note') || ''; c.followAt = c.followAt || at; logCase(c, '공동방문: ' + c.visitNote); }
       if (step === 'agree') {
-        const prevProv = c.provider;
-        c.agreeAt = at; c.support = val('s-sup'); c.provider = val('s-prov'); c.providerMissing = !!val('s-miss');
-        c.firstServiceAt = c.providerMissing ? null : fromInput(val('s-first'));
-        if (c.prov && (c.providerMissing || prevProv !== c.provider || c.prov.status === 'declined')) c.prov = null; // 제공처가 바뀌면 옛 링크는 닫는다
-        logCase(c, c.providerMissing ? `지원 합의(${c.support}) · 제공처 미확보` : `지원 합의: ${c.support} · ${c.provider} · 첫 제공 ${S.fmtShort(c.firstServiceAt)}`);
+        const prevProv = c.provider, prevSup = c.support, prevAg = c.agencyId || ''; const miss = !!val('s-miss');
+        c.tries = c.tries || [];
+        // 앞선 의뢰가 끝나면(거절·변경·미확보) 이력으로 남기고 옛 링크는 닫는다
+        if (c.prov && (miss || prevProv !== provName || c.prov.status === 'declined')) { c.tries.push({ provider: prevProv, agencyId: prevAg, support: prevSup, at: c.prov.sentAt, endAt: S.now(), status: c.prov.status, note: c.prov.note || '' }); c.prov = null; }
+        else if (!c.prov && c.agreeAt && prevProv && prevProv !== provName && !c.providerMissing) c.tries.push({ provider: prevProv, agencyId: prevAg, support: prevSup, at: c.agreeAt, endAt: S.now(), status: 'changed', note: '' });
+        c.agreeAt = at; c.support = val('s-sup'); c.provider = miss ? '' : provName; c.agencyId = miss || !ag ? '' : ag.id; c.providerMissing = miss;
+        c.firstServiceAt = c.providerMissing ? null : fromInput(val('s-first')); c.resAsk = null;
+        logCase(c, c.providerMissing ? `지원 합의(${c.support}) · 제공처 미확보` : `${prevProv && prevProv !== c.provider ? '제공처 다시 의뢰' : '지원 합의'}: ${c.support} · ${c.provider} · 첫 제공 ${S.fmtShort(c.firstServiceAt)}`);
         if (!c.providerMissing && c.provider && val('s-link') && !c.prov) { S.provSend(c); logCase(c, '제공처 회신 링크 만듦'); link = true; }
+        if (c.branch === 'B' && val('s-own')) { if (!c.own) { S.ownSend(c); logCase(c, '기존 담당자 회신 링크 만듦'); } link = true; }
       }
       if (step === 'arrive') { c.arrivedAt = at; logCase(c, '도착 확인: ' + (val('s-note') || '')); }
       if (step === 'close') { c.closedAt = S.now(); logCase(c, '종료' + (val('s-note') ? ': ' + val('s-note') : '')); }
     });
     closeLayers(); if (link) plinkSheet(id); else toast('기록 완료');
   },
-  plink: (el) => plinkSheet(el.dataset.id),
+  plink: (el) => plinkSheet(el.dataset.id, 'prov'),
+  olink: (el) => plinkSheet(el.dataset.id, 'own'),
+  openRefer: () => { if (S.EMBED) show('refer'); else window.open('refer.html', '_blank', 'noopener'); },
+  mcheck: (el) => mcheckSheet(el.dataset.r),
+  mcheckSave: (el) => {
+    const at = fromInput(val('mc-at')) || S.now(); const note = `${val('mc-how')}${(val('mc-note') || '').trim() ? ' · ' + val('mc-note').trim() : ''}`;
+    S.update(() => { const r = S.resident(el.dataset.r); (r.care.checks = r.care.checks || []).push({ at, by: meTag(), note }); (r.log = r.log || []).push({ at, by: meTag(), text: '월 점검: ' + note }); });
+    closeLayers(); toast('월 점검 기록 완료');
+  },
+  review: (el) => reviewSheet(el.dataset.r),
+  reviewSave: (el) => {
+    const kind = val('rv-res'); const to = val('rv-to') === '_' ? (val('rv-other') || '').trim() : val('rv-to'); const note = (val('rv-note') || '').trim();
+    if (kind === 'handover' && !to) return toast('이관 기관 입력 필요');
+    S.update(() => {
+      const r = S.resident(el.dataset.r); const c = r.care; const t = S.now();
+      if (kind === 'extend') { c.reviewDue = Math.max(c.reviewDue || c.since + S.REVIEW_AFTER, t) + 91 * DAY; }
+      else { c.endedAt = t; c.end = { kind, at: t, to: kind === 'handover' ? to : '', note }; }
+      (r.log = r.log || []).push({ at: t, by: meTag(), text: `6개월 재평가: ${kind === 'handover' ? '이관 → ' + to : kind === 'extend' ? `3개월 연장 · 다음 재평가 ${day(c.reviewDue)}` : '종결'}${note ? ' · ' + note : ''}` });
+    });
+    closeLayers(); toast(kind === 'handover' ? `이관 기록 · ${to}` : kind === 'extend' ? '3개월 연장' : '허브 관리 종결');
+  },
+  careSet: (el) => careSetSheet(el.dataset.r),
+  careSetSave: (el) => {
+    const mode = val('cs-mode'), owner = (val('cs-owner') || '').trim(); const since = val('cs-since') ? new Date(val('cs-since') + 'T09:00').getTime() : S.now();
+    if (mode === 'B' && !owner) return toast('기존 담당자 입력 필요');
+    S.update(() => {
+      const r = S.resident(el.dataset.r); const old = r.care || {};
+      r.care = mode === 'A' ? { mode, owner: '', since, reviewDue: since + S.REVIEW_AFTER, checks: old.endedAt ? [] : (old.checks || []) } : { mode, owner, since };
+      (r.log = r.log || []).push({ at: S.now(), by: meTag(), text: `허브 관리: ${mode === 'A' ? 'A 허브 주관' : 'B 기존 담당자 ' + owner}${old.endedAt ? ' (다시 맡음)' : ''}` });
+    });
+    closeLayers(); toast('저장 완료');
+  },
+  agNew: () => agencySheet(),
+  agEdit: (el) => agencySheet(S.agency(el.dataset.id)),
+  agSave: (el) => {
+    const name = (val('ag-name') || '').trim(); if (!name) return toast('기관 이름 입력 필요');
+    const f = { name, kind: val('ag-kind'), contact: (val('ag-contact') || '').trim(), phone: (val('ag-phone') || '').trim(), services: (val('ag-svc') || '').split(',').map(x => x.trim()).filter(Boolean), note: (val('ag-note') || '').trim() };
+    const id = el.dataset.id; let nid = id;
+    S.update(s => { if (id) { const a = s.agencies.find(x => x.id === id); const old = a.name; Object.assign(a, f); if (old !== name) s.cases.forEach(c => { if (c.agencyId === id) c.provider = name; }); } else { nid = S.uid('ag'); s.agencies.push(Object.assign({ id: nid, active: true }, f)); } });
+    sel.agencies = nid; closeLayers(); render(); toast(id ? '저장 완료' : '기관 추가 완료');
+  },
+  agToggle: (el) => S.update(s => { const a = s.agencies.find(x => x.id === el.dataset.id); a.active = a.active === false; }),
   openProv: (el) => { closeLayers(); if (S.EMBED) show('provider', { tok: el.dataset.tok }); else window.open('provider.html#' + el.dataset.tok, '_blank', 'noopener'); },
   openReport: () => { if (S.EMBED) show('report'); else window.open('report.html', '_blank', 'noopener'); },
   copy: async (el) => { try { await navigator.clipboard.writeText(el.dataset.v); toast('주소 복사 완료'); } catch (e) { toast('복사 불가 · 주소를 길게 눌러 복사'); } },
@@ -845,11 +1062,12 @@ const ACT = {
   register: registerSheet,
   registerSave: () => {
     const name = (val('g-name') || '').trim(); if (!name) return toast('이름 입력 필요');
-    const wantCode = val('g-app'); let rid;
+    const wantCode = val('g-app'); let rid; const mode = val('g-mode'), owner = (val('g-owner') || '').trim();
+    if (mode === 'B' && !owner) return toast('기존 담당자 입력 필요');
     S.update(s => {
       const t = S.now(); const ai = val('g-ai');
       s.residents.push({ id: S.uid('r'), name, nick: name[0] + '씨', age: Number(val('g-age')) || null, dong: val('g-dong'), phone: val('g-phone'), via: '창구', usesApp: false, onboarded: true,
-        joinedAt: t, consents: { checkin: !ai, checkinTime: '19:00', checkinEvery: 1, quietDays: 3, contactStaffId: val('g-staff'), phoneCheck: !!val('g-phonecheck'), safetyAlert: !!val('g-safety'), firstFeedback: true, updatedAt: t },
+        joinedAt: t, care: mode === 'B' ? { mode, owner, since: t } : { mode: 'A', owner: '', since: t, reviewDue: t + S.REVIEW_AFTER, checks: [] }, consents: { checkin: !ai, checkinTime: '19:00', checkinEvery: 1, quietDays: 3, contactStaffId: val('g-staff'), phoneCheck: !!val('g-phonecheck'), safetyAlert: !!val('g-safety'), firstFeedback: true, updatedAt: t },
         interests: [], messages: [], signups: [], check: { lastReplyAt: t, lastSentAt: t, stage: 0 }, ctx: {}, neighbor: null, meals: [], notes: [val('g-memo'), ai ? '지자체 AI 안부확인 이용 중 → 이음이 안부 알림 끔' : ''].filter(Boolean) });
       rid = s.residents[s.residents.length - 1].id;
     });
@@ -896,8 +1114,8 @@ const ACT = {
   restore: () => { const i = document.getElementById('imp'); if (i) i.click(); },
   csv: (el) => {
     const s = S.get();
-    if (el.dataset.v === 'people') download(`이음허브-주민명단-${stamp()}.csv`, csvText([['이름', '나이', '동네', '연락처', '등록 경로', '앱 사용', '안부 알림', '전화 확인 동의', '안전 알림 동의', '지정 담당자', '등록일', '메모']].concat(s.residents.map(r => [r.name, r.age || '', r.dong, r.phone || '', r.via === 'app' ? '앱' : r.via, r.usesApp ? '사용' : '없음', r.consents.checkin ? '켬' : '끔', r.consents.phoneCheck ? '동의' : '안 함', r.consents.safetyAlert ? '동의' : '안 함', (S.staffById(r.consents.contactStaffId) || {}).name || '', day(r.joinedAt), (r.notes || []).join(' / ')]))), 'text/csv');
-    else download(`이음허브-사례목록-${stamp()}.csv`, csvText([['번호', '주민', '갈래', '신호', '신호 시각', '이어 묻기', '지원 합의', '지원 내용', '제공처', '제공처 미확보', '첫 제공일', '도착 확인', '종료', '제공처 회신']].concat(s.cases.map(c => [S.caseNo(c), (S.resident(c.residentId) || {}).name || '', c.branch, c.signal, S.fmtShort(c.signalAt), c.followAt ? S.fmtShort(c.followAt) : '', c.agreeAt ? S.fmtShort(c.agreeAt) : '', c.support || '', c.provider || '', c.providerMissing ? '예' : '', c.firstServiceAt ? S.fmtShort(c.firstServiceAt) : '', c.arrivedAt ? S.fmtShort(c.arrivedAt) : '', c.closedAt ? S.fmtShort(c.closedAt) : '', c.prov ? S.PROV_WORD[c.prov.status] : '']))), 'text/csv');
+    if (el.dataset.v === 'people') download(`이음허브-주민명단-${stamp()}.csv`, csvText([['이름', '나이', '동네', '연락처', '등록 경로', '앱 사용', '안부 알림', '전화 확인 동의', '안전 알림 동의', '지정 담당자', '등록일', '허브 관리', '메모']].concat(s.residents.map(r => [r.name, r.age || '', r.dong, r.phone || '', r.via === 'app' ? '앱' : r.via, r.usesApp ? '사용' : '없음', r.consents.checkin ? '켬' : '끔', r.consents.phoneCheck ? '동의' : '안 함', r.consents.safetyAlert ? '동의' : '안 함', (S.staffById(r.consents.contactStaffId) || {}).name || '', day(r.joinedAt), S.careLabel(r), (r.notes || []).join(' / ')]))), 'text/csv');
+    else download(`이음허브-사례목록-${stamp()}.csv`, csvText([['번호', '주민', '갈래', '신호', '신호 시각', '이어 묻기', '지원 합의', '지원 내용', '제공처', '제공처 미확보', '첫 제공일', '도착 확인', '종료', '제공처 회신', '의뢰 이력', '기존 담당자 회신']].concat(s.cases.map(c => [S.caseNo(c), (S.resident(c.residentId) || {}).name || '', c.branch, c.signal, S.fmtShort(c.signalAt), c.followAt ? S.fmtShort(c.followAt) : '', c.agreeAt ? S.fmtShort(c.agreeAt) : '', c.support || '', c.provider || '', c.providerMissing ? '예' : '', c.firstServiceAt ? S.fmtShort(c.firstServiceAt) : '', c.arrivedAt ? S.fmtShort(c.arrivedAt) : '', c.closedAt ? S.fmtShort(c.closedAt) : '', c.prov ? S.PROV_WORD[c.prov.status] : '', (c.tries || []).map(x => `${x.provider}(${TRY_WORD[x.status] || x.status})`).join(' / '), c.own ? S.OWN_WORD[c.own.status] : '']))), 'text/csv');
     toast('파일 저장 완료');
   },
   print: (el) => PRINT[el.dataset.v](el.dataset.id),
@@ -960,6 +1178,12 @@ document.addEventListener('change', (e) => {
       su.attended = su.attended.filter(a => Math.abs(a - at) >= 12 * HOUR); if (t.checked) su.attended.push(at); su.attended.sort(); });
     return;
   }
+  if (t.id === 'n-res') { const c = (S.resident(t.value) || {}).care || {}; const b = c.mode === 'B' && !c.endedAt; document.getElementById('n-br').value = b ? 'B' : 'A'; document.getElementById('n-owner').value = b ? c.owner : ''; return; }
+  if (t.id === 's-ag') { const a = S.agency(t.value); document.getElementById('s-prov-f').hidden = t.value !== '_'; const sup = document.getElementById('s-sup'); if (a && sup && !sup.value.trim()) sup.value = (a.services || [])[0] || ''; return; }
+  if (t.id === 'g-mode') { document.getElementById('g-owner-f').hidden = t.value !== 'B'; return; }
+  if (t.id === 'cs-mode') { document.getElementById('cs-owner-f').hidden = t.value !== 'B'; return; }
+  if (t.id === 'rv-res') { document.getElementById('rv-to-f').hidden = t.value !== 'handover'; document.getElementById('rv-other-f').hidden = t.value !== 'handover' || val('rv-to') !== '_'; return; }
+  if (t.id === 'rv-to') { document.getElementById('rv-other-f').hidden = t.value !== '_'; return; }
   if (t.dataset.desk) { S.update(s => { s.settings.desk[t.dataset.desk] = t.value; }); toast('저장 완료'); }
   if (t.dataset.cl) { S.update(s => { s.clinics.find(c => c.id === t.dataset.cl)[t.dataset.k] = t.value; }); toast('저장 완료'); }
   if (t.dataset.st) { S.update(s => { const x = s.staff.find(c => c.id === t.dataset.st); x[t.dataset.k] = t.value; if (t.dataset.k === 'name') x.short = t.value.split(' ').slice(0, -1).join(' ') || t.value; }); toast('저장 완료'); }
@@ -967,7 +1191,7 @@ document.addEventListener('change', (e) => {
 });
 
 // 새 확인 요청·제공처 회신이 오면 알림
-let known = null, knownProv = null;
+let known = null, knownProv = null, knownOwn = null;
 function watch() {
   const s = S.get();
   if (known) {
@@ -977,9 +1201,11 @@ function watch() {
         navigator.serviceWorker.ready.then(reg => reg.showNotification('이음허브 확인 요청', { body: locked ? '새 확인 요청' : `${whoLabel(a)} · ${a.reason}`, icon: 'icons/staff-192.png', tag: a.id, data: { url: './staff.html#alerts' } })).catch(() => { });
     });
     s.cases.forEach(c => { if (c.prov && knownProv.has(c.id) && knownProv.get(c.id) !== c.prov.status && c.prov.status !== 'sent') { if (!locked) toast(`제공처 회신: ${c.provider} · ${S.PROV_WORD[c.prov.status]}`); } });
+    s.cases.forEach(c => { if (c.own && knownOwn.has(c.id) && knownOwn.get(c.id) !== c.own.status && c.own.status !== 'sent') { if (!locked) toast(`기존 담당자 회신: ${S.OWN_WORD[c.own.status]} · ${resName(c.residentId)}`); } });
   }
   known = new Set(s.alerts.map(a => a.id));
   knownProv = new Map(s.cases.filter(c => c.prov).map(c => [c.id, c.prov.status]));
+  knownOwn = new Map(s.cases.filter(c => c.own).map(c => [c.id, c.own.status]));
 }
 
 S.load();

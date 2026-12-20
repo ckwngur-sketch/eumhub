@@ -4,8 +4,8 @@
 // - 점검용 시계: 담당자 앱 설정에서 시각을 앞당겨 안부 확인 단계와 사례 기한을 점검할 수 있다.
 
 const KEY = 'eumhub-v4';
-const V = 4;
-export const VERSION = '1.2.2';
+const V = 5;
+export const VERSION = '1.3.0';
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export { HOUR, DAY };
 
@@ -20,6 +20,7 @@ export function now() { return Date.now() + ((state && state.clockOffset) || 0);
 export function load() {
   let prev = state;
   try { state = JSON.parse(localStorage.getItem(KEY)); } catch (e) { state = prev; }
+  if (state && state.v === 4) { migrate(state); persist(false); }
   if (!state || state.v !== V) { state = seed(); persist(false); }
   return state;
 }
@@ -36,6 +37,7 @@ export const EMBED = (() => { try { return self !== top; } catch (e) { return tr
 function relay() { if (EMBED) try { parent.postMessage({ eumhub: 'state', state }, '*'); } catch (e) { } }
 if (EMBED) addEventListener('message', (e) => {
   const d = e.data; if (!d || e.source !== parent) return;
+  if (d.eumhub === 'state' && d.state && d.state.v === 4 && Array.isArray(d.state.residents)) migrate(d.state); // 옛 판 틀이 맡아 둔 기록
   if (d.eumhub === 'state' && d.state && d.state.v === V) {
     state = d.state;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (er) { }
@@ -66,6 +68,7 @@ export function exportData() { return JSON.stringify({ app: 'eumhub', v: V, at: 
 export function importData(text) {
   let d; try { d = JSON.parse(text); } catch (e) { return '파일을 읽을 수 없어요'; }
   const st = d && d.app === 'eumhub' ? d.state : null;
+  if (st && st.v === 4 && Array.isArray(st.residents) && Array.isArray(st.cases)) migrate(st);
   if (!st || st.v !== V || !Array.isArray(st.residents) || !Array.isArray(st.cases) || !Array.isArray(st.staff)) return '이음허브 백업 파일이 아니거나 판이 달라요';
   state = st; persist(); listeners.forEach(l => l(state)); return '';
 }
@@ -288,9 +291,9 @@ export function tickGroups(s, r) {
 
 export function tick() {
   const s = get();
-  const before = JSON.stringify([s.residents, s.alerts]);
-  s.residents.forEach(r => { tickResident(s, r); tickGroups(s, r); });
-  if (JSON.stringify([s.residents, s.alerts]) !== before) { persist(); listeners.forEach(l => l(s)); }
+  const before = JSON.stringify([s.residents, s.alerts, s.cases]);
+  s.residents.forEach(r => { tickResident(s, r); tickGroups(s, r); tickArrive(s, r); });
+  if (JSON.stringify([s.residents, s.alerts, s.cases]) !== before) { persist(); listeners.forEach(l => l(s)); }
 }
 
 // ---------- 사례(48 · 7 · +3) ----------
@@ -353,10 +356,62 @@ export function addReport(s, o) {
   };
   s.alerts.unshift(a); return a;
 }
+// ---------- 병원 의뢰(응급실·병동 고립 선별, 응급실 알코올 단기개입) ----------
+export const REF_ROUTE = { screen: '병원·응급실 고립 선별 의뢰', alcohol: '응급실 알코올 단기개입 의뢰' };
+export function addReferral(s, o) {
+  const q = o.q || {};
+  const found = [q.alone === '예' ? '혼자 삶' : '', q.contact === '없음' ? '아플 때 연락할 사람 없음' : '', q.alcohol && q.alcohol !== '문제없음' ? '음주 걱정' : ''].filter(Boolean);
+  const a = {
+    id: uid('al'), residentId: null, type: 'referral', route: o.route, subject: o.dong || '', name: o.name || '', age: o.age || null, dong: o.dong || '', phone: o.phone || '',
+    reason: `${REF_ROUTE[o.route]}${found.length ? ' · ' + found.join(', ') : ''}`, memo: o.memo || '', q, owner: o.owner || '', mhc: !!o.mhc, bi: !!o.bi, dischargeAt: o.dischargeAt || null,
+    reporter: { role: `${o.org || '병원'}${o.dept ? ' ' + o.dept : ''} ${o.who || ''}`.trim(), phone: o.rphone || '' }, at: now(), status: 'new',
+    staffId: (s.staff.find(x => x.role === '간호사') || s.staff[0]).id, log: [{ at: now(), by: '의뢰 기관', text: `병원 의뢰 접수 · ${o.org || '병원'} · 주민 동의 확인함` }]
+  };
+  s.alerts.unshift(a); return a;
+}
+
+// ---------- 기존 담당자 회신 링크(B 한시 보완) ----------
+// 허브는 공동방문 결과를 기존 담당자에게 넘기고, 도착 확인은 기존 담당자가 해서 허브에 회신한다.
+export const OWN_WORD = { sent: '회신 대기', arrived: '도착 확인함', notyet: '아직 도착 안 함' };
+export function ownSend(c) {
+  if (!c.own) c.own = { tok: 'o' + uid('w').slice(2), sentAt: now(), status: 'sent', at: now(), note: '', log: [] };
+  return c.own;
+}
+export const caseByOwnTok = (tok) => get().cases.find(c => c.own && c.own.tok === tok);
+export function ownReply(c, status, o = {}) {
+  const w = c.own; if (!w) return;
+  w.status = status; w.at = now(); if (o.note != null) w.note = o.note;
+  const log = (text) => { (c.log = c.log || []).push({ at: now(), by: '기존 담당자', text }); w.log.push({ at: now(), text }); };
+  if (status === 'arrived') { c.arrivedAt = o.at || now(); log(`기존 담당자 회신: 도착 확인 · ${fmtShort(c.arrivedAt).split(' ')[0]}${o.note ? ' · ' + o.note : ''}`); }
+  if (status === 'notyet') { c.arrivedAt = null; log(`기존 담당자 회신: 아직 도착 안 함${o.note ? ' · ' + o.note : ''}`); }
+}
+
+// ---------- 지원 도착을 주민에게 직접 묻기(앱 사용 주민) ----------
+export function arriveAsk(c) { return c && !c.closedAt && !c.arrivedAt && c.agreeAt && !c.providerMissing && c.firstServiceAt && c.provider; }
+export function tickArrive(s, r) {
+  if (!r.onboarded || !r.usesApp) return;
+  const t = now();
+  s.cases.filter(c => c.residentId === r.id && arriveAsk(c) && !c.resAsk && t >= c.firstServiceAt + 6 * HOUR && t < c.firstServiceAt + 10 * DAY).forEach(c => {
+    c.resAsk = { at: t };
+    pushMsg(r, { from: 'eumi', kind: 'arrive', case: c.id, text: `${c.provider}에서\n‘${c.support}’\n잘 받으셨어요?`,
+      chips: [{ label: '받았어요', act: 'arr', v: true, c: c.id }, { label: '아직이요', act: 'arr', v: false, c: c.id }] });
+  });
+}
+export function arriveAnswer(s, r, c, yes) {
+  if (!c || c.closedAt) return;
+  c.resAsk = Object.assign(c.resAsk || { at: now() }, { answer: yes ? 'yes' : 'no', answeredAt: now() });
+  if (yes) { if (!c.arrivedAt) c.arrivedAt = now(); (c.log = c.log || []).push({ at: now(), by: '주민', text: '주민이 앱에서 받았다고 답함 (도착 확인)' }); }
+  else {
+    (c.log = c.log || []).push({ at: now(), by: '주민', text: '주민이 앱에서 아직 받지 못했다고 답함' });
+    raiseAlert(s, r, 'arrival', `지원 미도착 · ${c.support} (${c.provider})`);
+  }
+}
+
 // 알림의 대상 이름(등록 주민이 아니면 신고에 적힌 곳)
 export function alertWho(a) {
   const r = a.residentId && resident(a.residentId);
   if (r) return { name: r.name, age: r.age, dong: r.dong, phone: r.phone };
+  if (a.type === 'referral') return { name: a.name || '미등록 주민', age: a.age || null, dong: a.dong || '', phone: a.phone || '' };
   return { name: a.name || a.subject || '미등록 주민', age: null, dong: a.name ? a.subject : '미등록', phone: '' };
 }
 
@@ -388,6 +443,50 @@ export function metrics(s = get()) {
     neighbor: { ok: nbYes.length, n: nbAns.length, pct: pct(nbYes.length, nbAns.length) },
     reply: { ok: replied.length, n: sentP.length, pct: pct(replied.length, sentP.length) },
   };
+}
+
+// ---------- 연계 기관(허브는 직접 주지 않고 이 기관들에 잇는다) ----------
+export const KINDS = ['식사·생활', '건강', '마음·음주', '생계·주거', '동행·이웃', '관계'];
+function defaultAgencies() {
+  return [
+    { id: 'ag1', name: '○○종합사회복지관', kind: '식사·생활', services: ['밑반찬 배달 주 2회', '도시락 배달', '생활용품 지원'], contact: '사례관리팀', phone: '031-000-3001', note: '배달은 정원이 차면 대기', active: true },
+    { id: 'ag2', name: '○○구 보건소', kind: '건강', services: ['방문건강관리 연계', '만성질환 관리', '건강검진 안내'], contact: '방문보건팀', phone: '031-000-0200', note: '방문은 신청 뒤 3~5일', active: true },
+    { id: 'ag3', name: '○○구 정신건강복지센터', kind: '마음·음주', services: ['정신건강복지센터 상담 연계', '위기 상담'], contact: '상담팀', phone: '031-000-3003', note: '', active: true },
+    { id: 'ag4', name: '○○구 중독관리통합지원센터', kind: '마음·음주', services: ['알코올 상담', '단주 모임 연결'], contact: '상담팀', phone: '031-000-3004', note: '', active: true },
+    { id: 'ag5', name: '○○동 행정복지센터', kind: '생계·주거', services: ['긴급복지 지원 신청', '기초생활보장 상담', '통합돌봄 개인별 계획'], contact: '맞춤형복지팀', phone: '031-000-2001', note: '6개월 재평가 뒤 이관받는 곳', active: true },
+    { id: 'ag6', name: '○○구 주거복지센터', kind: '생계·주거', services: ['집수리(보일러)', '난방비 지원', '주거 상담'], contact: '주거지원팀', phone: '031-000-3006', note: '집수리는 연간 예산 안에서', active: true },
+    { id: 'ag7', name: '○○구 자원봉사센터', kind: '동행·이웃', services: ['병원 동행', '말벗 방문'], contact: '연계 담당', phone: '031-000-3007', note: '', active: true },
+    { id: 'ag8', name: '○○가족센터', kind: '관계', services: ['자조 모임 연결', '가족 상담'], contact: '프로그램팀', phone: '031-000-3008', note: '', active: true },
+  ];
+}
+export const agency = (id) => get().agencies.find(a => a.id === id);
+export const agencyByName = (name) => get().agencies.find(a => a.name === name);
+
+// ---------- 허브가 맡는 기간: A 허브 주관은 월 1회 점검, 6개월 재평가 뒤 이관 ----------
+export const REVIEW_AFTER = 182 * DAY, MONTH_CHECK = 30 * DAY;
+export function careDue(r) {
+  const c = r.care; if (!c || c.mode !== 'A' || c.endedAt) return null;
+  const last = (c.checks || []).reduce((m, x) => Math.max(m, x.at), c.since);
+  return { monthDue: last + MONTH_CHECK, reviewDue: c.reviewDue || c.since + REVIEW_AFTER, lastCheck: (c.checks || []).length ? last : null };
+}
+export const CARE_WORD = { A: 'A 허브 주관', B: 'B 기존 담당자 있음' };
+export function careLabel(r) {
+  const c = r.care;
+  if (!c || !c.mode) return '확인 필요';
+  if (c.endedAt) return c.end && c.end.kind === 'handover' ? `이관 · ${c.end.to}` : '허브 관리 종결';
+  return CARE_WORD[c.mode];
+}
+
+// 4판 기록을 5판으로: 기관 목록을 넣고, 주민마다 허브가 맡는 방식을 정한다
+function migrate(st) {
+  st.agencies = st.agencies || defaultAgencies();
+  (st.residents || []).forEach(r => {
+    if (r.care) return;
+    const b = (st.cases || []).find(c => c.residentId === r.id && c.branch === 'B');
+    r.care = b ? { mode: 'B', owner: b.owner || '', since: r.joinedAt } : { mode: 'A', owner: '', since: r.joinedAt, reviewDue: r.joinedAt + REVIEW_AFTER, checks: [] };
+  });
+  (st.cases || []).forEach(c => { c.tries = c.tries || []; });
+  st.v = 5; return st;
 }
 
 // ---------- 처음 데이터 ----------
@@ -426,15 +525,17 @@ function seed() {
     check: { lastReplyAt: t - DAY, lastSentAt: t - DAY, stage: 0 }, ctx: {}, neighbor: null, meals: [], notes: []
   }, o);
 
-  const A = mkRes({ name: 'A씨', age: 58, via: '창구', usesApp: false, consents: Object.assign(baseConsent('st3'), { checkin: false }), notes: ['당뇨 · 원룸 독거 · 동 담당자 안부 확인 중'], meals: [{ at: t - 9 * DAY, ok: true }, { at: t - 6 * DAY, ok: true }, { at: t - 2 * DAY - 6 * HOUR, ok: false }, { at: t - DAY + 2 * HOUR, ok: false }] });
-  const B = mkRes({ name: '김○○', age: 61, interests: ['당구'], signups: [{ groupId: 'g1', at: t - 20 * DAY, status: 'joined', attended: [t - 14 * DAY, t - 7 * DAY], firstAt: t - 14 * DAY, askedFirst: true }], neighbor: true, askedNeighbor: true });
-  const C = mkRes({ name: '이○○', age: 55, interests: ['걷기'], check: { lastReplyAt: t - 4 * DAY, lastSentAt: t - 10 * HOUR, stage: 4, promptAt: t - 30 * HOUR, escalatedAt: t - 6 * HOUR }, signups: [{ groupId: 'g2', at: t - 12 * DAY, status: 'joined', attended: [t - 8 * DAY], firstAt: t - 8 * DAY, askedFirst: true }] });
-  const D = mkRes({ name: '정○○', age: 63, consents: Object.assign(baseConsent('st1'), { checkin: false }), notes: ['지자체 AI 안부확인 이용 중 → 이음이 안부 알림 끔'], signups: [{ groupId: 'g3', at: t - 15 * DAY, status: 'joined', attended: [], firstAt: t - 12 * DAY, askedFirst: true }], neighbor: false, askedNeighbor: true });
-  const E = mkRes({ name: '최○○', age: 49, interests: ['탁구'], signups: [{ groupId: 'g5', at: t - 18 * DAY, status: 'joined', attended: [t - 14 * DAY, t - 7 * DAY], firstAt: t - 14 * DAY, askedFirst: true }], neighbor: true, askedNeighbor: true });
+  const careA = (since, checks) => ({ mode: 'A', owner: '', since, reviewDue: since + REVIEW_AFTER, checks: checks.map(at => ({ at, by: '사회복지사', note: '전화 점검' })) });
+  const A = mkRes({ name: 'A씨', age: 58, care: { mode: 'B', owner: '○○동 행정복지센터 맞춤형복지팀 김○○', since: t - 30 * DAY }, via: '창구', usesApp: false, consents: Object.assign(baseConsent('st3'), { checkin: false }), notes: ['당뇨 · 원룸 독거 · 동 담당자 안부 확인 중'], meals: [{ at: t - 9 * DAY, ok: true }, { at: t - 6 * DAY, ok: true }, { at: t - 2 * DAY - 6 * HOUR, ok: false }, { at: t - DAY + 2 * HOUR, ok: false }] });
+  const B = mkRes({ name: '김○○', age: 61, joinedAt: t - 178 * DAY, care: careA(t - 178 * DAY, [t - 148 * DAY, t - 118 * DAY, t - 88 * DAY, t - 58 * DAY, t - 29 * DAY]), interests: ['당구'], signups: [{ groupId: 'g1', at: t - 20 * DAY, status: 'joined', attended: [t - 14 * DAY, t - 7 * DAY], firstAt: t - 14 * DAY, askedFirst: true }], neighbor: true, askedNeighbor: true });
+  const C = mkRes({ name: '이○○', age: 55, joinedAt: t - 34 * DAY, care: careA(t - 34 * DAY, []), interests: ['걷기'], check: { lastReplyAt: t - 4 * DAY, lastSentAt: t - 10 * HOUR, stage: 4, promptAt: t - 30 * HOUR, escalatedAt: t - 6 * HOUR }, signups: [{ groupId: 'g2', at: t - 12 * DAY, status: 'joined', attended: [t - 8 * DAY], firstAt: t - 8 * DAY, askedFirst: true }] });
+  const D = mkRes({ name: '정○○', age: 63, joinedAt: t - 60 * DAY, care: careA(t - 60 * DAY, [t - 28 * DAY]), consents: Object.assign(baseConsent('st1'), { checkin: false }), notes: ['지자체 AI 안부확인 이용 중 → 이음이 안부 알림 끔'], signups: [{ groupId: 'g3', at: t - 15 * DAY, status: 'joined', attended: [], firstAt: t - 12 * DAY, askedFirst: true }], neighbor: false, askedNeighbor: true });
+  const E = mkRes({ name: '최○○', age: 49, joinedAt: t - 120 * DAY, care: careA(t - 120 * DAY, [t - 95 * DAY, t - 66 * DAY, t - 37 * DAY, t - 9 * DAY]), interests: ['탁구'], signups: [{ groupId: 'g5', at: t - 18 * DAY, status: 'joined', attended: [t - 14 * DAY, t - 7 * DAY], firstAt: t - 14 * DAY, askedFirst: true }], neighbor: true, askedNeighbor: true });
 
-  const F = mkRes({ name: '박○○', nick: '박씨', age: 59, dong: '△△동', phone: '010-0000-0006', joinedAt: t - 12 * DAY, via: '창구', usesApp: false, invite: { code: '246810', at: t - 12 * DAY, usedAt: null }, notes: ['창구 등록 · 앱은 아직 연결하지 않음'] });
+  const F = mkRes({ name: '박○○', nick: '박씨', age: 59, dong: '△△동', phone: '010-0000-0006', joinedAt: t - 12 * DAY, care: careA(t - 12 * DAY, []), via: '창구', usesApp: false, invite: { code: '246810', at: t - 12 * DAY, usedAt: null }, notes: ['창구 등록 · 앱은 아직 연결하지 않음'] });
   const pv = (tok, status, sentAt, at, serviceAt, log) => ({ tok, sentAt, status, at, serviceAt: serviceAt || null, note: '', log: log || [] });
   const alerts = [
+    { id: uid('al'), residentId: null, type: 'referral', route: 'screen', subject: '□□동', name: '윤○○', age: 52, dong: '□□동', phone: '010-0000-0107', reason: '병원·응급실 고립 선별 의뢰 · 혼자 삶, 아플 때 연락할 사람 없음, 음주 걱정', memo: '저혈당으로 응급실 내원 · 오늘 귀가', q: { alone: '예', contact: '없음', alcohol: '줄이기 어려움' }, owner: '', mhc: false, bi: false, dischargeAt: t + 4 * HOUR, reporter: { role: '○○병원 응급실 간호사', phone: '031-000-4000' }, at: t - 3 * HOUR, status: 'new', staffId: 'st2', log: [{ at: t - 3 * HOUR, by: '의뢰 기관', text: '병원 의뢰 접수 · ○○병원 · 주민 동의 확인함' }] },
     { id: uid('al'), residentId: null, type: 'report', subject: '△△동 ○○원룸 302호', name: '', dong: '△△동', reason: '우편물·전단지가 쌓여 있어요 · 2~3일 전부터', memo: '문 앞에 택배도 그대로예요.', reporter: { role: '통장·반장', phone: '010-0000-0101' }, at: t - 2 * HOUR, status: 'new', staffId: 'st1', log: [{ at: t - 2 * HOUR, text: '이웃 신고 접수 · 통장·반장' }] },
     { id: uid('al'), residentId: C.id, type: 'noresponse', reason: '안부 무응답 4일 · 확인 메시지에도 응답 없음', at: t - 6 * HOUR, status: 'new', staffId: 'st1', log: [{ at: t - 6 * HOUR, text: '요청 접수' }] },
   ];
@@ -443,15 +544,17 @@ function seed() {
     { id: uid('cs'), residentId: A.id, branch: 'B', signal: '함께 밥상 2회 연속 결석', signalAt: t - DAY + 3 * HOUR, followAt: t - DAY + 5 * HOUR, followNote: '전화 “괜찮아요” → “식사는요?” “이틀째 못 먹었어요”', owner: '○○동 행정복지센터 김○○', visitAt: null, agreeAt: null, support: '', provider: '', providerMissing: false, firstServiceAt: null, arrivedAt: null, closedAt: null, log: [{ at: t - DAY + 3 * HOUR, text: '봉사자가 연이은 결석을 알아챔' }, { at: t - DAY + 5 * HOUR, text: '동 담당자 확인: 응급 아님 · 방문건강관리 당일 불가 → 허브 공동방문 요청' }] },
     { id: uid('cs'), residentId: B.id, branch: 'A', signal: '이웃지기 관찰', signalAt: t - 40 * DAY, followAt: t - 39 * DAY, agreeAt: t - 36 * DAY, support: '밑반찬 배달 주 2회', provider: '○○종합사회복지관', providerMissing: false, firstServiceAt: t - 33 * DAY, arrivedAt: t - 31 * DAY, closedAt: t - 31 * DAY, prov: pv('k7m2q', 'done', t - 36 * DAY, t - 33 * DAY, t - 33 * DAY), log: [] },
     { id: uid('cs'), residentId: E.id, branch: 'A', signal: '동의한 센서의 무활동 이상', signalAt: t - 25 * DAY, followAt: t - 24 * DAY, agreeAt: t - 20 * DAY, support: '정신건강복지센터 상담 연계', provider: '○○구 정신건강복지센터', providerMissing: false, firstServiceAt: t - 15 * DAY, arrivedAt: t - 13 * DAY, closedAt: t - 13 * DAY, prov: pv('e4x9d', 'done', t - 20 * DAY, t - 15 * DAY, t - 15 * DAY), log: [] },
-    { id: uid('cs'), residentId: D.id, branch: 'A', signal: '이웃지기 관찰', signalAt: t - 20 * DAY, followAt: t - 17 * DAY, agreeAt: t - 15 * DAY, support: '집수리(보일러)', provider: '', providerMissing: true, firstServiceAt: null, arrivedAt: null, closedAt: null, log: [{ at: t - 15 * DAY, text: '주민이 원했으나 제공처를 확보하지 못함' }] },
+    { id: uid('cs'), residentId: D.id, branch: 'A', signal: '이웃지기 관찰', signalAt: t - 20 * DAY, followAt: t - 17 * DAY, agreeAt: t - 15 * DAY, support: '집수리(보일러)', provider: '', providerMissing: true, firstServiceAt: null, arrivedAt: null, closedAt: null, tries: [{ provider: '○○구 주거복지센터', agencyId: 'ag6', support: '집수리(보일러)', at: t - 15 * DAY, endAt: t - 13 * DAY, status: 'declined', note: '올해 집수리 예산 소진' }], log: [{ at: t - 15 * DAY, text: '지원 합의: 집수리(보일러) · ○○구 주거복지센터' }, { at: t - 13 * DAY, by: '제공처', text: '제공처 회신: 제공이 어려움 · 올해 집수리 예산 소진' }, { at: t - 13 * DAY, text: '주민이 원했으나 제공처를 확보하지 못함 · 다른 제공처 찾는 중' }] },
     { id: uid('cs'), residentId: C.id, branch: 'A', signal: '앱 안부 무응답(4단계)', signalAt: t - 10 * DAY, followAt: t - 9 * DAY, agreeAt: t - 6 * DAY, support: '방문건강관리 연계', provider: '○○구 보건소', providerMissing: false, firstServiceAt: t - 2 * DAY, arrivedAt: null, closedAt: null, prov: pv('c8h3n', 'done', t - 6 * DAY, t - 2 * DAY, t - 2 * DAY, [{ at: t - 6 * DAY + 3 * HOUR, text: '제공처 회신: 접수함' }, { at: t - 2 * DAY, text: '제공처 회신: 방문함' }]), log: [{ at: t - 6 * DAY, text: '지원 합의: 방문건강관리 연계 · ○○구 보건소' }, { at: t - 6 * DAY + 3 * HOUR, text: '제공처 회신: 접수함' }, { at: t - 2 * DAY, text: '제공처 회신: 방문함' }] },
     { id: uid('cs'), residentId: F.id, branch: 'A', signal: '주민 도움 요청', signalAt: t - 3 * DAY, followAt: t - 3 * DAY + 20 * HOUR, followNote: '혼자 끼니 챙기기가 어렵다고 하심', agreeAt: t - 20 * HOUR, support: '밑반찬 배달 주 2회', provider: '○○종합사회복지관', providerMissing: false, firstServiceAt: t + 28 * HOUR, arrivedAt: null, closedAt: null, prov: pv('b2w6t', 'sent', t - 20 * HOUR, t - 20 * HOUR), log: [{ at: t - 3 * DAY, text: '사례 열림 · 주민 도움 요청 · 식사가 어려워요' }, { at: t - 20 * HOUR, text: '지원 합의: 밑반찬 배달 주 2회 · ○○종합사회복지관 · 회신 링크 보냄' }] },
   ];
 
+  const AG = { '○○종합사회복지관': 'ag1', '○○구 보건소': 'ag2', '○○구 정신건강복지센터': 'ag3' };
+  cases.forEach(c => { c.tries = c.tries || []; if (AG[c.provider]) c.agencyId = AG[c.provider]; });
   cases.slice().sort((a, b) => a.signalAt - b.signalAt).forEach((c, i) => { c.no = `${String(new Date(c.signalAt).getFullYear()).slice(2)}-${String(i + 1).padStart(3, '0')}`; });
   return {
     v: V, clockOffset: 0, meId: null, sample: true,
     settings: { promptWaitHours: 24, desk: { name: '이음허브 창구 (○○동 행정복지센터 1층)', phone: '031-000-1000', hours: '평일 09:00–18:00' } },
-    staff, clinics, groups, residents: [A, B, C, D, E, F], alerts, cases, requests: [],
+    staff, clinics, agencies: defaultAgencies(), groups, residents: [A, B, C, D, E, F], alerts, cases, requests: [],
   };
 }
